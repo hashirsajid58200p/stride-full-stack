@@ -152,7 +152,9 @@ export default function AdminDashboard() {
       allowAddToCart: false,
       allowBuyNow: false,
       allowReviews: false,
-      allowWishlist: false
+      allowWishlist: false,
+      enableChatbot: true,
+      enableStripeCheckout: true
     };
   });
 
@@ -329,6 +331,8 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     localStorage.setItem("stride_admin_test_config", JSON.stringify(testConfig));
+    // Dispatch event so other components in the same tab (like App.jsx) can react
+    window.dispatchEvent(new Event("stride_config_updated"));
   }, [testConfig]);
 
   // Click Outside logic to prevent crashes and handle UI cleanup
@@ -2808,6 +2812,36 @@ export default function AdminDashboard() {
                           type="checkbox" 
                           checked={testConfig.allowWishlist}
                           onChange={(e) => setTestConfig({...testConfig, allowWishlist: e.target.checked})}
+                        />
+                        <span className={styles["slider"]}></span>
+                      </label>
+                    </div>
+
+                    <div className={styles["testing-item"]}>
+                      <div className={styles["testing-info"]}>
+                        <strong className={styles["testing-title"]}>Enable Support Chat</strong>
+                        <p className={styles["testing-desc"]}>Toggle the floating AI Support widget on/off.</p>
+                      </div>
+                      <label className={styles["switch"]}>
+                        <input 
+                          type="checkbox" 
+                          checked={testConfig.enableChatbot}
+                          onChange={(e) => setTestConfig({...testConfig, enableChatbot: e.target.checked})}
+                        />
+                        <span className={styles["slider"]}></span>
+                      </label>
+                    </div>
+
+                    <div className={styles["testing-item"]}>
+                      <div className={styles["testing-info"]}>
+                        <strong className={styles["testing-title"]}>Enable Stripe Checkout</strong>
+                        <p className={styles["testing-desc"]}>Allow redirection to Stripe for payments.</p>
+                      </div>
+                      <label className={styles["switch"]}>
+                        <input 
+                          type="checkbox" 
+                          checked={testConfig.enableStripeCheckout}
+                          onChange={(e) => setTestConfig({...testConfig, enableStripeCheckout: e.target.checked})}
                         />
                         <span className={styles["slider"]}></span>
                       </label>
