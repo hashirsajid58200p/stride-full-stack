@@ -8,6 +8,7 @@ import {
 import { getDatabase, ref, set, get } from "firebase/database";
 import styles from "./Signup.module.css";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
+import CustomSelect from "../../components/UI/CustomSelect/CustomSelect";
 
 export default function Signup() {
   const navigate = useNavigate();
@@ -18,6 +19,7 @@ export default function Signup() {
     address: "",
     postalCode: "",
     password: "",
+    gender: "", // Placeholder mode
     newsletter: false,
     terms: false,
   });
@@ -60,8 +62,32 @@ export default function Signup() {
       );
       const user = userCredential.user;
 
-      // 2. Attach Full Name
-      await updateProfile(user, { displayName: formData.fullName });
+      // 2. Assign Avatar based on Gender
+      const maleAvatars = [
+        "/images/avatars/male_01.jpg",
+        "/images/avatars/male_02.jpg",
+        "/images/avatars/male_03.jpg",
+        "/images/avatars/male_04.jpg",
+      ];
+      const femaleAvatars = ["/images/avatars/female_01.jpg"];
+
+      let selectedAvatar = "/images/avatars/male_01.jpg";
+      if (formData.gender === "male") {
+        selectedAvatar =
+          maleAvatars[Math.floor(Math.random() * maleAvatars.length)];
+      } else if (formData.gender === "female") {
+        selectedAvatar =
+          femaleAvatars[Math.floor(Math.random() * femaleAvatars.length)];
+      } else {
+        // Fallback for "Prefer not to say" or empty
+        selectedAvatar = "/images/avatars/male_01.jpg";
+      }
+
+      // 3. Attach Full Name & Avatar
+      await updateProfile(user, {
+        displayName: formData.fullName,
+        photoURL: selectedAvatar,
+      });
 
       // 3. Write default role to RTDB
       const userRef = ref(db, `users/${user.uid}`);
@@ -120,6 +146,10 @@ export default function Signup() {
       if (!snapshot.exists()) {
         const userRef = ref(db, `users/${user.uid}`);
         await set(userRef, { role: "client" });
+
+        // For Google users, we use their Google profile picture by default
+        // No extra action needed here as Firebase handles photoURL automatically
+        // but we ensure it's kept in sync if needed.
       }
 
       if (window.showToast)
@@ -187,18 +217,19 @@ export default function Signup() {
               />
             </div>
 
+            <div className={styles["form-group"]}>
+              <label htmlFor="address">Address</label>
+              <input
+                type="text"
+                id="address"
+                required
+                placeholder="Address"
+                value={formData.address}
+                onChange={handleInputChange}
+              />
+            </div>
+
             <div className={styles["form-row"]}>
-              <div className={styles["form-group"]}>
-                <label htmlFor="address">Address</label>
-                <input
-                  type="text"
-                  id="address"
-                  required
-                  placeholder="Address"
-                  value={formData.address}
-                  onChange={handleInputChange}
-                />
-              </div>
               <div className={styles["form-group"]}>
                 <label htmlFor="postalCode">Postal Code</label>
                 <input
@@ -208,6 +239,20 @@ export default function Signup() {
                   placeholder="Postal Code"
                   value={formData.postalCode}
                   onChange={handleInputChange}
+                />
+              </div>
+              <div className={styles["form-group"]}>
+                <CustomSelect
+                  id="gender"
+                  label="Gender"
+                  value={formData.gender}
+                  onChange={handleInputChange}
+                  options={[
+                    { value: "male", label: "Male" },
+                    { value: "female", label: "Female" },
+                    { value: "prefer_not_to_say", label: "Prefer not to say" },
+                  ]}
+                  placeholder="Gender"
                 />
               </div>
             </div>
