@@ -163,12 +163,12 @@
   cursor: not-allowed;
 }
 
-/* Sign In Link (Left Aligned) */
+/* Sign In Link (Centered) */
 .login-link {
-  text-align: left;
+  text-align: center;
   font-size: 0.875rem;
   color: var(--color-muted-fg);
-  margin-top: 0.5rem;
+  margin-top: 1.5rem;
 }
 
 .login-link a {
@@ -280,10 +280,41 @@
 @media (max-width: 768px) {
   .split-card {
     flex-direction: column;
-    max-width: 500px;
+    max-width: 100%;
+    margin: 0;
+  }
+  .split-card-left {
+    padding: 1.5rem 1.75rem;
   }
   .split-card-right {
     display: none;
+  }
+  .title {
+    font-size: 1.8rem;
+    margin-bottom: 0.25rem;
+  }
+  .subtitle {
+    font-size: 0.95rem;
+  }
+  .welcome-icon {
+    width: 28px;
+    height: 28px;
+  }
+  .signup-header {
+    margin-bottom: 1rem;
+  }
+  .signup-form {
+    gap: 0.8rem;
+  }
+  .form-group label {
+    font-size: 0.8rem;
+  }
+  .form-group input {
+    padding: 0.7rem 0.875rem;
+    font-size: 0.9rem;
+  }
+  .login-link {
+    margin-top: 1rem;
   }
 }
 

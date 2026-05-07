@@ -62,6 +62,22 @@
   gap: 0.25rem;
 }
 
+.expand-toggle-btn {
+  display: none !important;
+}
+
+.expandable-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.expandable-icons {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 .icon-btn {
   display: flex;
   align-items: center;
@@ -600,11 +616,70 @@
     gap: 1px;
   }
   .icon-btn {
-    width: 28px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
   }
   .icon-btn i {
-    font-size: 1.05rem;
+    font-size: 1.35rem;
+  }
+
+  .logo-link {
+    transition: all 0.4s ease;
+  }
+
+  .hide-on-expand {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    width: 0 !important;
+    pointer-events: none;
+    transform: translateX(-20px);
+  }
+
+  /* Expandable Logic */
+  .expand-toggle-btn {
+    display: flex !important;
+    background: transparent !important;
+    border: none !important;
+    z-index: 5;
+    width: 24px !important;
+    padding: 0 !important;
+  }
+
+  .expandable-wrapper {
+    position: relative;
+    flex-direction: row-reverse;
+    align-items: center;
+  }
+
+  .expandable-icons {
+    position: absolute;
+    right: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background-color: var(--color-secondary);
+    padding: 4px 8px;
+    border-radius: 100px;
+    border: 1px solid var(--color-border);
+    max-width: 0;
+    opacity: 0;
+    visibility: hidden;
+    overflow: hidden;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: var(--nav-shadow);
+  }
+
+  .expanded .expandable-icons {
+    max-width: 250px;
+    opacity: 1;
+    visibility: visible;
+    margin-right: 4px;
+  }
+
+  .expanded .expand-toggle-btn {
+    color: var(--color-accent) !important;
   }
   .cart-badge {
     width: 14px;

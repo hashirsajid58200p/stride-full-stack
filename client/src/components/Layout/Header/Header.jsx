@@ -18,6 +18,7 @@ export default function Header() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [isIconsExpanded, setIsIconsExpanded] = useState(false);
 
   // Destructure cart controls from Context
   const { setIsCartOpen, cartItems } = useCart();
@@ -247,7 +248,7 @@ export default function Header() {
           <div className={styles["nav-content"]}>
             {/* Nav Left - Logo */}
             <div className={styles["nav-left"]}>
-              <Link to="/" className={styles["logo-link"]} title="Home">
+              <Link to="/" className={`${styles["logo-link"]} ${isIconsExpanded ? styles["hide-on-expand"] : ""}`} title="Home">
                 <img
                   src={
                     theme === "dark"
@@ -317,44 +318,65 @@ export default function Header() {
 
             {/* Nav Right - Icons */}
             <div className={styles["nav-right"]}>
+              <div className={`${styles["expandable-wrapper"]} ${isIconsExpanded ? styles.expanded : ""}`}>
+                <button 
+                  className={`${styles["icon-btn"]} ${styles["expand-toggle-btn"]}`}
+                  onClick={() => setIsIconsExpanded(!isIconsExpanded)}
+                  aria-label={isIconsExpanded ? "Collapse Icons" : "Expand Icons"}
+                >
+                  <i className={`bi ${isIconsExpanded ? "bi-chevron-right" : "bi-chevron-left"}`}></i>
+                </button>
+
+                <div className={styles["expandable-icons"]}>
+                  <button
+                    className={`${styles["icon-btn"]} ${styles["search-toggle-btn"]}`}
+                    onClick={() => handleSearchModal(true)}
+                    aria-label="Search"
+                  >
+                    <i className="bi bi-search"></i>
+                  </button>
+
+                  <button
+                    className={`${styles["icon-btn"]} ${styles["theme-toggle-btn"]}`}
+                    onClick={toggleTheme}
+                    aria-label="Toggle Theme"
+                  >
+                    <i
+                      className={`bi ${theme === "dark" ? "bi-moon" : "bi-sun"}`}
+                    ></i>
+                  </button>
+
+                  <a
+                    href="#"
+                    className={`${styles["icon-btn"]} ${styles["wishlist-btn"]}`}
+                    onClick={handleWishlistClick}
+                    aria-label="Wishlist"
+                  >
+                    <i className="bi bi-heart"></i>
+                  </a>
+
+                  {/* Cart Button */}
+                  <button
+                    className={`${styles["icon-btn"]} ${styles["cart-btn"]}`}
+                    aria-label="Shopping Cart"
+                    onClick={() => setIsCartOpen(true)}
+                  >
+                    <i className="bi bi-cart"></i>
+                    <span className={styles["cart-badge"]}>{cartCount}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Hamburger Menu - Outside and before Avatar */}
               <button
-                className={`${styles["icon-btn"]} ${styles["search-toggle-btn"]}`}
-                onClick={() => handleSearchModal(true)}
-                aria-label="Search"
+                className={`${styles["mobile-menu-btn"]} ${styles["icon-btn"]}`}
+                onClick={handleMobileMenu}
+                aria-label="Menu"
               >
-                <i className="bi bi-search"></i>
+                <i className="bi bi-list"></i>
               </button>
 
-              <button
-                className={`${styles["icon-btn"]} ${styles["theme-toggle-btn"]}`}
-                onClick={toggleTheme}
-                aria-label="Toggle Theme"
-              >
-                <i
-                  className={`bi ${theme === "dark" ? "bi-moon" : "bi-sun"}`}
-                ></i>
-              </button>
-
-              <a
-                href="#"
-                className={`${styles["icon-btn"]} ${styles["wishlist-btn"]}`}
-                onClick={handleWishlistClick}
-                aria-label="Wishlist"
-              >
-                <i className="bi bi-heart"></i>
-              </a>
-
-              {/* UPDATED: Cart Button now triggers setIsCartOpen(true) */}
-              <button
-                className={`${styles["icon-btn"]} ${styles["cart-btn"]}`}
-                aria-label="Shopping Cart"
-                onClick={() => setIsCartOpen(true)}
-              >
-                <i className="bi bi-cart"></i>
-                <span className={styles["cart-badge"]}>{cartCount}</span>
-              </button>
-
-              {/* Account Dropdown */}
+              {/* Account Dropdown - Always visible and Last */}
               <div
                 className={styles["account-container"]}
                 ref={accountDropdownRef}
@@ -445,14 +467,6 @@ export default function Header() {
                   </div>
                 )}
               </div>
-
-              <button
-                className={`${styles["mobile-menu-btn"]} ${styles["icon-btn"]}`}
-                onClick={handleMobileMenu}
-                aria-label="Menu"
-              >
-                <i className="bi bi-list"></i>
-              </button>
             </div>
           </div>
         </div>
