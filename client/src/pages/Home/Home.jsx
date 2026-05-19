@@ -157,18 +157,21 @@ export default function Home() {
   }, []);
 
   // ==========================================
+  // ==========================================
   // BRAND SHOWCASE: FLAWLESS JS CIRCULAR SCROLL
   // ==========================================
   useEffect(() => {
     const rows = [brandRow1Ref.current, brandRow2Ref.current, brandRow3Ref.current];
     const animationFrames = [];
+    const eventCleanups = [];
 
     rows.forEach((row, index) => {
       if (!row) return;
       const track = row.querySelector(`.${styles["marquee-track"]}`);
       if (!track) return;
 
-      let isHovered = false;
+      let isPaused = false;
+      row.style.cursor = "default";
 
       // Delay ensures DOM is painted and scrollWidth is accurate
       setTimeout(() => {
@@ -183,18 +186,40 @@ export default function Home() {
           row.scrollLeft = currentScroll;
         }
 
-        const handleMouseEnter = () => (isHovered = true);
-        const handleMouseLeave = () => (isHovered = false);
-        const handleScroll = () => {
-          if (isHovered) currentScroll = row.scrollLeft;
+        // Hover Pausing (Desktop)
+        const handleMouseEnter = () => {
+          isPaused = true;
+        };
+        const handleMouseLeave = () => {
+          isPaused = false;
         };
 
         row.addEventListener("mouseenter", handleMouseEnter);
         row.addEventListener("mouseleave", handleMouseLeave);
-        row.addEventListener("scroll", handleScroll);
+
+        // Tap & Hold Pausing (Mobile)
+        const handleTouchStart = () => {
+          isPaused = true;
+        };
+        const handleTouchEnd = () => {
+          isPaused = false;
+        };
+
+        row.addEventListener("touchstart", handleTouchStart, { passive: true });
+        row.addEventListener("touchend", handleTouchEnd);
+        row.addEventListener("touchcancel", handleTouchEnd);
+
+        // Store event cleanups
+        eventCleanups.push(() => {
+          row.removeEventListener("mouseenter", handleMouseEnter);
+          row.removeEventListener("mouseleave", handleMouseLeave);
+          row.removeEventListener("touchstart", handleTouchStart);
+          row.removeEventListener("touchend", handleTouchEnd);
+          row.removeEventListener("touchcancel", handleTouchEnd);
+        });
 
         function autoScroll() {
-          if (!isHovered) {
+          if (!isPaused) {
             currentScroll += speed;
             if (speed > 0 && currentScroll >= halfWidth) {
               currentScroll -= halfWidth;
@@ -211,6 +236,7 @@ export default function Home() {
 
     return () => {
       animationFrames.forEach((frame) => cancelAnimationFrame(frame));
+      eventCleanups.forEach((cleanup) => cleanup());
     };
   }, []);
 
