@@ -720,6 +720,9 @@
       "flow";
     gap: 2rem;
   }
+  .container {
+    padding: 0 1.5rem !important;
+  }
   .checkout-summary {
     position: static;
   }
@@ -749,7 +752,7 @@
     width: 100%;
   }
   .container {
-    padding: 0 1rem !important;
+    padding: 0 1.5rem !important;
     width: 100%;
     max-width: 100vw;
   }
