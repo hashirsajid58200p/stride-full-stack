@@ -8,6 +8,12 @@ exports.verifyToken = async (req, res) => {
   }
 
   try {
+    // Check if Firebase Admin was successfully initialized
+    if (!admin || !admin.apps || admin.apps.length === 0) {
+      const reason = admin && admin.initError ? ` Reason: ${admin.initError}` : "";
+      throw new Error(`Firebase Admin SDK is not initialized.${reason} Please verify your environment variables.`);
+    }
+
     // Verify the ID token sent from the frontend
     const decodedToken = await admin.auth().verifyIdToken(idToken);
 
@@ -20,6 +26,11 @@ exports.verifyToken = async (req, res) => {
     });
   } catch (error) {
     console.error("Error verifying Firebase token:", error);
-    res.status(401).json({ error: "Invalid or expired token" });
+    res.status(401).json({
+      error: error.message || "Invalid or expired token",
+      code: error.code,
+      stack: error.stack,
+      details: typeof error === "object" ? { ...error, message: error.message, stack: error.stack } : error
+    });
   }
 };
