@@ -5,10 +5,15 @@ const DEFAULT_APTUS_API_URL = "https://aptus-ai.vercel.app/api/v1";
 const VISITOR_ID_KEY = "aptus_visitor_id";
 const VISITOR_PROFILE_KEY = "aptus_visitor_profile";
 
-export default function Support() {
+export default function Support({ visible = true }) {
   const token = (import.meta.env.VITE_APTUS_TOKEN || "").trim();
   const apiUrl = (import.meta.env.VITE_APTUS_API_URL || DEFAULT_APTUS_API_URL).trim();
   const wrapperRef = useRef(null);
+  const visibleRef = useRef(visible);
+
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
 
   const [ready, setReady] = useState(() => {
     try {
@@ -21,7 +26,7 @@ export default function Support() {
   useEffect(() => {
     if (!token || ready) return;
 
-    const controller = new AbortController();
+    let cancelled = false;
 
     const verifyActiveSession = async () => {
       try {
@@ -42,7 +47,6 @@ export default function Support() {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-chatbot-token": token },
           body: JSON.stringify({ email, username, phone: "", token, visitorId }),
-          signal: controller.signal,
         });
 
         if (res.ok) {
@@ -52,21 +56,24 @@ export default function Support() {
             localStorage.removeItem(VISITOR_ID_KEY);
           }
         }
-      } catch (err) {
-        if (err.name === "AbortError") return;
+      } catch {
+        // Proceed cleanly so widget always mounts even if pre-check fails
       } finally {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setReady(true);
         }
       }
     };
 
     verifyActiveSession();
-    return () => controller.abort();
+    return () => {
+      cancelled = true;
+    };
   }, [token, apiUrl, ready]);
 
   useEffect(() => {
     const handleOpenChatbot = () => {
+      if (!visibleRef.current) return;
       const container = wrapperRef.current;
       if (!container) return;
       const launcher = container.querySelector("button");
@@ -91,7 +98,12 @@ export default function Support() {
   }
 
   return (
-    <div ref={wrapperRef} onClickCapture={handleWidgetClickCapture}>
+    <div
+      ref={wrapperRef}
+      onClickCapture={handleWidgetClickCapture}
+      style={visible ? undefined : { display: "none" }}
+      aria-hidden={!visible}
+    >
       <ChatBot
         token={token}
         apiUrl={apiUrl}

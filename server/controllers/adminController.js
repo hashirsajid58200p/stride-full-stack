@@ -118,7 +118,6 @@ exports.createProduct = async (req, res) => {
         colorInserts.push({
           product_id: productId,
           color_name: c.color_name,
-          color_code: c.color_code || "#000000",
           image_url: colorImageUrl || "",
         });
       }
@@ -144,7 +143,7 @@ exports.createProduct = async (req, res) => {
           title: notification.title || "New Arrival Added",
           message: notification.message || `${product.brand} ${product.name} is now live!`,
           type: "product",
-          target_audience: "all",
+          is_read: false,
           related_id: productId,
           created_at: new Date().toISOString(),
         },
@@ -207,7 +206,6 @@ exports.updateProduct = async (req, res) => {
           colorInserts.push({
             product_id: id,
             color_name: c.color_name,
-            color_code: c.color_code || "#000000",
             image_url: colorImageUrl || "",
           });
         }
@@ -368,13 +366,15 @@ exports.bulkUpdateStock = async (req, res) => {
 exports.createOffer = async (req, res) => {
   try {
     const { offer, notification } = req.body;
-    if (!offer || !offer.title) {
+    if (!offer || (!offer.code && !offer.type && !offer.title)) {
       return res.status(400).json({ error: "Offer details are required" });
     }
 
+    const { title: _unusedTitle, ...cleanOffer } = offer;
+
     const { data: newOffer, error: offerErr } = await supabaseAdmin
       .from("offers")
-      .insert([offer])
+      .insert([cleanOffer])
       .select()
       .single();
 
@@ -384,9 +384,11 @@ exports.createOffer = async (req, res) => {
       await supabaseAdmin.from("platform_notifications").insert([
         {
           title: notification.title || "Special Deal Available!",
-          message: notification.message || `${offer.title} is now active!`,
+          message:
+            notification.message ||
+            `${offer.code || offer.type || "Special Offer"} is now active!`,
           type: "deal",
-          target_audience: "all",
+          is_read: false,
           related_id: newOffer.id,
           created_at: new Date().toISOString(),
         },
@@ -430,7 +432,7 @@ exports.updateOrderStatus = async (req, res) => {
 
     const { data, error } = await supabaseAdmin
       .from("orders")
-      .update({ status })
+      .update({ status, is_manual_override: true })
       .eq("id", id)
       .select()
       .single();
@@ -488,17 +490,56 @@ exports.deleteOrder = async (req, res) => {
 // DELIVERY & NOTIFICATIONS MUTATIONS
 // ==========================================
 
+exports.createDeliveryOption = async (req, res) => {
+  try {
+    const { name, cost, price, estimated_time, estimated_days, status, is_active } = req.body;
+    const rawCost = cost !== undefined ? cost : price;
+
+    if (!name || rawCost === undefined || Number.isNaN(parseFloat(rawCost))) {
+      return res.status(400).json({ error: "Delivery name and cost are required" });
+    }
+
+    const insertPayload = {
+      name: String(name).trim(),
+      cost: parseFloat(rawCost),
+      estimated_time: String(estimated_time ?? estimated_days ?? "").trim(),
+      status: status || (is_active === false ? "Inactive" : "Active"),
+    };
+
+    const { data, error } = await supabaseAdmin
+      .from("delivery_options")
+      .insert([insertPayload])
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    return res.status(201).json({ success: true, deliveryOption: data });
+  } catch (error) {
+    return sendError(res, 500, "Failed to create delivery option", error);
+  }
+};
+
 exports.updateDeliveryOption = async (req, res) => {
   try {
     const { id } = req.params;
-    const { price, estimated_days, is_active } = req.body;
+    const { name, cost, price, estimated_time, estimated_days, status, is_active } = req.body;
 
     if (!id) return res.status(400).json({ error: "Delivery option ID is required" });
 
     const updatePayload = {};
-    if (price !== undefined) updatePayload.price = parseFloat(price);
-    if (estimated_days !== undefined) updatePayload.estimated_days = estimated_days;
-    if (is_active !== undefined) updatePayload.is_active = is_active;
+    if (name !== undefined) updatePayload.name = String(name).trim();
+    const rawCost = cost !== undefined ? cost : price;
+    if (rawCost !== undefined && !Number.isNaN(parseFloat(rawCost))) {
+      updatePayload.cost = parseFloat(rawCost);
+    }
+    const rawTime = estimated_time !== undefined ? estimated_time : estimated_days;
+    if (rawTime !== undefined) updatePayload.estimated_time = String(rawTime).trim();
+    if (status !== undefined) {
+      updatePayload.status = status;
+    } else if (is_active !== undefined) {
+      updatePayload.status = is_active ? "Active" : "Inactive";
+    }
 
     const { data, error } = await supabaseAdmin
       .from("delivery_options")

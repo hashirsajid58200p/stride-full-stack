@@ -3,6 +3,7 @@ import { Routes, Route, useLocation, Navigate } from "react-router-dom";
 import { useUserRole } from "./hooks/useUserRole";
 import SEO from "./components/SEO/SEO";
 import { applyTheme } from "./utils/theme";
+import { getAdminTestConfig } from "./utils/testConfig";
 
 // Components
 import Header from "./components/Layout/Header";
@@ -108,23 +109,12 @@ const GLOBAL_SCHEMA = {
 
 function App() {
   const location = useLocation();
-  const [showChat, setShowChat] = useState(() => {
-    try {
-      const config = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
-      return config.enableChatbot !== false;
-    } catch {
-      return true;
-    }
-  });
+  const { isAdmin, loading: roleLoading } = useUserRole();
+  const [showChat, setShowChat] = useState(() => getAdminTestConfig().enableChatbot !== false);
 
   useEffect(() => {
     const handleUpdate = () => {
-      try {
-        const config = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
-        setShowChat(config.enableChatbot !== false);
-      } catch {
-        setShowChat(true);
-      }
+      setShowChat(getAdminTestConfig().enableChatbot !== false);
     };
     window.addEventListener("stride_config_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
@@ -162,19 +152,19 @@ function App() {
     return () => window.removeEventListener("storage", handleStorageChange);
   }, []);
 
-  // Root Admin Test Config Cleanup (Resets sandbox testing settings for non-admin users on load)
+  // Root Admin Test Config Cleanup (Resets sandbox testing settings for non-admin users once role resolves)
   useEffect(() => {
-    const role = localStorage.getItem("userRole");
-    if (role !== "admin") {
+    if (roleLoading) return;
+    if (!isAdmin) {
       localStorage.removeItem("stride_admin_test_config");
       window.dispatchEvent(new Event("stride_config_updated"));
     }
-  }, []);
+  }, [isAdmin, roleLoading]);
 
   // Content Protection & Download Bypasser Logic
   useEffect(() => {
     const handleContextMenu = (e) => {
-      const config = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
+      const config = getAdminTestConfig();
       if (!config.allowContentDownload) {
         const isProtectedElement = 
           e.target.tagName === 'IMG' || 
@@ -190,7 +180,7 @@ function App() {
     };
 
     const handleDragStart = (e) => {
-      const config = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
+      const config = getAdminTestConfig();
       if (!config.allowContentDownload) {
         if (e.target.tagName === 'IMG' || e.target.tagName === 'VIDEO') {
           e.preventDefault();
@@ -215,9 +205,9 @@ function App() {
       {/* 1. Header is rendered on allowed pages */}
       {shouldShowHeaderFooter && <Header />}
 
-      {/* Global Elements - Always available */}
+      {/* Global Elements - Keep Support mounted so toggle off/on restores instantly */}
       <Cart />
-      {showChat && location.pathname !== "/order-confirmation" ? <Support /> : null}
+      <Support visible={showChat && location.pathname !== "/order-confirmation"} />
 
       <ScrollToTop />
       <div className="app-content">

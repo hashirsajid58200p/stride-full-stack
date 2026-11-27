@@ -19,7 +19,7 @@ const getSmartTrackingUpdate = async (req, res) => {
     const cleanOrderId = String(orderId).trim();
     const { data: orderData, error: dbError } = await supabaseAdmin
       .from("orders")
-      .select("id, status, email, user_id, full_name")
+      .select("id, status, email, full_name")
       .eq("id", cleanOrderId)
       .maybeSingle();
 
@@ -28,11 +28,10 @@ const getSmartTrackingUpdate = async (req, res) => {
     }
 
     const requesterEmail = req.user?.email?.toLowerCase();
-    const requesterUid = req.user?.uid;
     const isAdmin = req.user?.role === "admin";
-    const isOwner =
-      (orderData.email && orderData.email.toLowerCase() === requesterEmail) ||
-      (orderData.user_id && orderData.user_id === requesterUid);
+    const isOwner = Boolean(
+      orderData.email && requesterEmail && orderData.email.toLowerCase() === requesterEmail
+    );
 
     if (!isAdmin && !isOwner) {
       return res.status(403).json({ error: "Access denied. You do not have permission to view this order." });

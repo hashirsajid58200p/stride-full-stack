@@ -16,6 +16,7 @@ import CustomScrollbar from "../../components/UI/CustomScrollbar";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import { printOrderInvoice, exportOrdersToCSV } from "../../utils/orderExportUtils";
 import { applyTheme } from "../../utils/theme";
+import { getAdminTestConfig } from "../../utils/testConfig";
 import SEO from "../../components/SEO/SEO";
 
 
@@ -160,18 +161,7 @@ export default function AdminDashboard() {
   const [authLoading, setAuthLoading] = useState(true);
   
   // State: Testing Lab (Persistent)
-  const [testConfig, setTestConfig] = useState(() => {
-    const saved = localStorage.getItem("stride_admin_test_config");
-    return saved ? JSON.parse(saved) : {
-      allowAddToCart: false,
-      allowBuyNow: false,
-      allowReviews: false,
-      allowWishlist: false,
-      enableChatbot: true,
-      enableStripeCheckout: true,
-      allowContentDownload: false
-    };
-  });
+  const [testConfig, setTestConfig] = useState(() => getAdminTestConfig());
 
   // State: UI & Search
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -284,9 +274,18 @@ export default function AdminDashboard() {
   // INITIALIZATION & AUTH
   // ==========================================
   useEffect(() => {
-    const handleAuth = (currentUser) => {
+    const handleAuth = async (currentUser) => {
       if (currentUser) {
-        const role = localStorage.getItem("userRole");
+        let role = localStorage.getItem("userRole");
+        if (role !== "admin") {
+          try {
+            const tokenResult = await currentUser.getIdTokenResult();
+            if (tokenResult.claims?.role === "admin") {
+              role = "admin";
+              localStorage.setItem("userRole", "admin");
+            }
+          } catch (e) {}
+        }
         if (role !== "admin") {
           navigate("/user-dashboard", { replace: true });
         } else {
@@ -973,15 +972,6 @@ export default function AdminDashboard() {
   const handleProductDelete = async () => {
     setIsSubmitting(true);
     try {
-      const { data: productColors } = await window.supabase
-        .from("product_colors")
-        .select("image_url")
-        .eq("product_id", targetId);
-      if (productColors) {
-        for (let pc of productColors)
-          await deleteOldImageFromCloudinary(pc.image_url);
-      }
-
       const headers = await getAuthHeaders();
       const response = await fetch(getApiUrl(`/api/admin/products/${targetId}`), {
         method: "DELETE",
@@ -1161,15 +1151,19 @@ export default function AdminDashboard() {
     try {
       const cost = deliveryForm.isFree ? 0 : parseFloat(deliveryForm.cost);
       const headers = await getAuthHeaders();
-      const targetOptionId = deliveryForm.id || targetId || "standard";
+      const isEdit = Boolean(deliveryForm.id);
+      const endpoint = isEdit
+        ? getApiUrl(`/api/admin/delivery-options/${deliveryForm.id}`)
+        : getApiUrl("/api/admin/delivery-options");
 
-      const res = await fetch(getApiUrl(`/api/admin/delivery-options/${targetOptionId}`), {
-        method: "PUT",
+      const res = await fetch(endpoint, {
+        method: isEdit ? "PUT" : "POST",
         headers,
         body: JSON.stringify({
-          price: cost,
-          estimated_days: deliveryForm.time,
-          is_active: true,
+          name: deliveryForm.name,
+          cost,
+          estimated_time: deliveryForm.time,
+          status: "Active",
         }),
       });
 
@@ -1202,7 +1196,7 @@ export default function AdminDashboard() {
       const res = await fetch(getApiUrl(`/api/admin/delivery-options/${targetId}`), {
         method: "PUT",
         headers,
-        body: JSON.stringify({ is_active: false }),
+        body: JSON.stringify({ status: "Inactive" }),
       });
 
       if (!res.ok) {

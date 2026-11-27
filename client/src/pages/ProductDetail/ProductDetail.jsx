@@ -9,6 +9,7 @@ import { createProductSlug, extractIdFromSlug } from "../../utils/slugify";
 import styles from "./ProductDetail.module.css";
 import { useCurrency } from "../../context/CurrencyContext";
 import { useOffers } from "../../context/OfferContext";
+import { getAdminTestConfig } from "../../utils/testConfig";
 
 const getColorHexFallback = (colorStr) => {
   const str = colorStr.toLowerCase().replace(/\s|-/g, "");
@@ -506,7 +507,7 @@ export default function ProductDetail() {
     // Admin Testing Lab Restriction
     const userRole = localStorage.getItem("userRole");
     if (userRole === "admin") {
-      const testConfig = JSON.parse(localStorage.getItem("stride_admin_test_config")) || { allowWishlist: false };
+      const testConfig = getAdminTestConfig();
       if (!testConfig.allowWishlist) {
         if (window.showToast) window.showToast("Admin restricted: 'Allow Wishlist Action' is turned OFF in Testing Lab.", "warning");
         return;
@@ -565,7 +566,7 @@ export default function ProductDetail() {
   const handleAddToCart = () => {
     const userRole = localStorage.getItem("userRole");
     if (userRole === "admin") {
-      const testConfig = JSON.parse(localStorage.getItem("stride_admin_test_config")) || { allowAddToCart: false };
+      const testConfig = getAdminTestConfig();
       if (!testConfig.allowAddToCart) {
         if (window.showToast) window.showToast("Admin restricted: 'Allow Add to Cart' is turned OFF in Testing Lab.", "warning");
         return;
@@ -582,7 +583,7 @@ export default function ProductDetail() {
   const handleBuyNow = () => {
     const userRole = localStorage.getItem("userRole");
     if (userRole === "admin") {
-      const testConfig = JSON.parse(localStorage.getItem("stride_admin_test_config")) || { allowBuyNow: false };
+      const testConfig = getAdminTestConfig();
       if (!testConfig.allowBuyNow) {
         if (window.showToast) window.showToast("Admin restricted: 'Allow Buy Now' is turned OFF in Testing Lab.", "warning");
         return;

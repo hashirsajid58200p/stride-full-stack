@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { getApiUrl } from "../../../utils/apiConfig";
+import { getAdminTestConfig } from "../../../utils/testConfig";
 import styles from "./Reviews.module.css";
 
 const EMOJIS = ["🔥", "👟", "😍", "💯", "⭐", "👌", "👍", "😎", "✨", "🏃‍♂️"];
@@ -164,7 +165,7 @@ export default function Reviews({ productId, onRatingUpdate }) {
 
     // Admin Testing Lab Restriction
     if (userRole === "admin") {
-      const testConfig = JSON.parse(localStorage.getItem("stride_admin_test_config")) || { allowReviews: false };
+      const testConfig = getAdminTestConfig();
       if (!testConfig.allowReviews) {
         if (window.showToast) window.showToast("Admin restricted: 'Allow Writing Reviews' is turned OFF in Testing Lab.", "warning");
         return;

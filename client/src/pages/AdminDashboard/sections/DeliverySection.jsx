@@ -70,7 +70,11 @@ const DeliverySection = ({
                     {parseFloat(d.cost) === 0 ? "Free" : window.formatPrice ? window.formatPrice(d.cost) : `$${d.cost}`}
                   </td>
                   <td className={styles["text-muted"]}>{d.estimated_time}</td>
-                  <td><span className={`${styles.badge} ${styles["badge-success"]}`}>Active</span></td>
+                  <td>
+                    <span className={`${styles.badge} ${d.status === "Inactive" ? styles["badge-danger"] : styles["badge-success"]}`}>
+                      {d.status || "Active"}
+                    </span>
+                  </td>
                   <td>
                     <div className={styles["table-actions"]}>
                       <button className={styles["btn-outline"]} style={{ borderColor: "var(--color-accent)", color: "var(--color-accent)" }} onClick={() => {

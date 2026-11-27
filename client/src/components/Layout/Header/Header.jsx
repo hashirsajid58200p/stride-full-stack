@@ -215,6 +215,17 @@ export default function Header() {
     if (!isOpen) setSearchQuery("");
   };
 
+  useEffect(() => {
+    if (!isSearchOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        handleSearchModal(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isSearchOpen]);
+
   const handleWishlistClick = (e) => {
     e.preventDefault();
     const isLoggedIn = userRole || (window.auth && window.auth.currentUser);

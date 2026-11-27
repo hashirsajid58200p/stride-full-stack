@@ -9,6 +9,7 @@ import { useCurrency } from "../../context/CurrencyContext";
 import { auth } from "../../firebaseConfig";
 import { onAuthStateChanged } from "firebase/auth";
 import { countriesData } from "../../utils/countriesData";
+import { getAdminTestConfig } from "../../utils/testConfig";
 
 export default function Checkout() {
   const navigate = useNavigate();
@@ -340,7 +341,7 @@ export default function Checkout() {
     }
     
     // Testing Lab Override
-    const testConfig = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
+    const testConfig = getAdminTestConfig();
     if (testConfig.enableStripeCheckout === false) {
       if (window.showToast) window.showToast("Stripe Checkout Disabled (Testing Lab Mode)", "info");
       setStep(3); // Go to step 3 but don't call initiateStripeCheckout
@@ -860,7 +861,7 @@ export default function Checkout() {
 
                 <div className={styles["payment-loader"]}>
                   {(() => {
-                    const testConfig = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
+                    const testConfig = getAdminTestConfig();
                     if (testConfig.enableStripeCheckout === false) {
                       return (
                         <>

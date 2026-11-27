@@ -1,6 +1,10 @@
 import React from 'react';
 
 const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
+  const toggleFlag = (key, checked) => {
+    setTestConfig((prev) => ({ ...prev, [key]: checked }));
+  };
+
   return (
     <div className={styles["data-table-card"]}>
       <div className={styles["card-header"]}>
@@ -15,13 +19,13 @@ const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
         <div className={styles["testing-item"]}>
           <div className={styles["testing-info"]}>
             <strong className={styles["testing-title"]}>Allow Add to Cart</strong>
-            <p className={styles["testing-desc"]}>When disabled, the 'Add to Cart' button is hidden site-wide.</p>
+            <p className={styles["testing-desc"]}>When disabled, admin Add to Cart testing action is restricted.</p>
           </div>
           <label className={styles["switch"]}>
             <input 
               type="checkbox" 
-              checked={testConfig.allowAddToCart}
-              onChange={(e) => setTestConfig({...testConfig, allowAddToCart: e.target.checked})}
+              checked={Boolean(testConfig.allowAddToCart)}
+              onChange={(e) => toggleFlag("allowAddToCart", e.target.checked)}
             />
             <span className={styles["slider"]}></span>
           </label>
@@ -30,13 +34,13 @@ const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
         <div className={styles["testing-item"]}>
           <div className={styles["testing-info"]}>
             <strong className={styles["testing-title"]}>Allow Buy Now</strong>
-            <p className={styles["testing-desc"]}>Toggle direct 'Buy Now' checkout button visibility.</p>
+            <p className={styles["testing-desc"]}>Toggle direct 'Buy Now' checkout button behavior in Testing Lab.</p>
           </div>
           <label className={styles["switch"]}>
             <input 
               type="checkbox" 
-              checked={testConfig.allowBuyNow}
-              onChange={(e) => setTestConfig({...testConfig, allowBuyNow: e.target.checked})}
+              checked={Boolean(testConfig.allowBuyNow)}
+              onChange={(e) => toggleFlag("allowBuyNow", e.target.checked)}
             />
             <span className={styles["slider"]}></span>
           </label>
@@ -45,13 +49,13 @@ const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
         <div className={styles["testing-item"]}>
           <div className={styles["testing-info"]}>
             <strong className={styles["testing-title"]}>Allow Product Reviews</strong>
-            <p className={styles["testing-desc"]}>Control if customers can post and see product reviews.</p>
+            <p className={styles["testing-desc"]}>Control if admin review posting is allowed in Testing Lab.</p>
           </div>
           <label className={styles["switch"]}>
             <input 
               type="checkbox" 
-              checked={testConfig.allowReviews}
-              onChange={(e) => setTestConfig({...testConfig, allowReviews: e.target.checked})}
+              checked={Boolean(testConfig.allowReviews)}
+              onChange={(e) => toggleFlag("allowReviews", e.target.checked)}
             />
             <span className={styles["slider"]}></span>
           </label>
@@ -65,8 +69,8 @@ const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
           <label className={styles["switch"]}>
             <input 
               type="checkbox" 
-              checked={testConfig.allowWishlist}
-              onChange={(e) => setTestConfig({...testConfig, allowWishlist: e.target.checked})}
+              checked={Boolean(testConfig.allowWishlist)}
+              onChange={(e) => toggleFlag("allowWishlist", e.target.checked)}
             />
             <span className={styles["slider"]}></span>
           </label>
@@ -80,8 +84,8 @@ const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
           <label className={styles["switch"]}>
             <input 
               type="checkbox" 
-              checked={testConfig.enableChatbot}
-              onChange={(e) => setTestConfig({...testConfig, enableChatbot: e.target.checked})}
+              checked={Boolean(testConfig.enableChatbot)}
+              onChange={(e) => toggleFlag("enableChatbot", e.target.checked)}
             />
             <span className={styles["slider"]}></span>
           </label>
@@ -95,8 +99,8 @@ const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
           <label className={styles["switch"]}>
             <input 
               type="checkbox" 
-              checked={testConfig.enableStripeCheckout}
-              onChange={(e) => setTestConfig({...testConfig, enableStripeCheckout: e.target.checked})}
+              checked={Boolean(testConfig.enableStripeCheckout)}
+              onChange={(e) => toggleFlag("enableStripeCheckout", e.target.checked)}
             />
             <span className={styles["slider"]}></span>
           </label>
@@ -110,8 +114,8 @@ const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
           <label className={styles["switch"]}>
             <input 
               type="checkbox" 
-              checked={testConfig.allowContentDownload}
-              onChange={(e) => setTestConfig({...testConfig, allowContentDownload: e.target.checked})}
+              checked={Boolean(testConfig.allowContentDownload)}
+              onChange={(e) => toggleFlag("allowContentDownload", e.target.checked)}
             />
             <span className={styles["slider"]}></span>
           </label>

@@ -27,6 +27,7 @@ router.put("/orders/:id/tracking", adminController.updateOrderTracking);
 router.delete("/orders/:id", adminController.deleteOrder);
 
 // Delivery Options
+router.post("/delivery-options", adminController.createDeliveryOption);
 router.put("/delivery-options/:id", adminController.updateDeliveryOption);
 
 // Notifications

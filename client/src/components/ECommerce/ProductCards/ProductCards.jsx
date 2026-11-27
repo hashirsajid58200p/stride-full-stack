@@ -4,6 +4,7 @@ import styles from "./ProductCards.module.css";
 import { useCurrency } from "../../../context/CurrencyContext";
 import { useOffers } from "../../../context/OfferContext";
 import { createProductSlug } from "../../../utils/slugify";
+import { getAdminTestConfig } from "../../../utils/testConfig";
 
 export default function ProductCards({ product, index }) {
   const { currency, rate, symbol } = useCurrency();
@@ -103,7 +104,7 @@ export default function ProductCards({ product, index }) {
     // Admin Testing Lab Restriction
     const userRole = localStorage.getItem("userRole");
     if (userRole === "admin") {
-      const testConfig = JSON.parse(localStorage.getItem("stride_admin_test_config")) || { allowWishlist: false };
+      const testConfig = getAdminTestConfig();
       if (!testConfig.allowWishlist) {
         if (window.showToast) window.showToast("Admin restricted: 'Allow Wishlist Action' is turned OFF in Testing Lab.", "warning");
         return;
@@ -149,7 +150,7 @@ export default function ProductCards({ product, index }) {
       } else {
         list.push({
           id: targetId,
-          product_id: product.id,
+          productId: product.id,
           size: "Default",
           ...product,
         });

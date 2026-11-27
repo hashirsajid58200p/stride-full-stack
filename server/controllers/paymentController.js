@@ -299,7 +299,6 @@ exports.handleStripeWebhook = async (req, res) => {
  */
 exports.getSessionStatus = async (req, res) => {
   const { sessionId } = req.params;
-  const orderIdQuery = req.query.order_id;
 
   if (!sessionId) {
     return res.status(400).json({ error: "Session ID is required" });
@@ -307,24 +306,39 @@ exports.getSessionStatus = async (req, res) => {
 
   const cleanId = String(sessionId).trim();
   const isStripeSession = /^cs_[a-zA-Z0-9_]{10,120}$/.test(cleanId);
-  const isUuid = /^[0-9a-fA-F-]{10,64}$/.test(cleanId);
 
-  if (!isStripeSession && !isUuid) {
-    return res.status(400).json({ error: "Invalid session or order ID format" });
+  if (!isStripeSession) {
+    return res.status(400).json({ error: "Invalid Stripe session ID format" });
   }
 
   try {
-    // 1. Determine target orderId
-    let orderId = (orderIdQuery && /^[0-9a-fA-F-]{10,64}$/.test(orderIdQuery)) ? orderIdQuery : (isUuid ? cleanId : null);
+    // Verify the Stripe session first (prevents untrusted order_id IDOR lookups)
+    let session = null;
+    try {
+      session = await stripe.checkout.sessions.retrieve(cleanId, {
+        expand: ["line_items"],
+      });
+    } catch (stripeErr) {
+      console.warn("[SessionStatus] Stripe retrieve error:", stripeErr.message);
+      return res.status(404).json({ error: "Order session not found" });
+    }
 
-    if (!orderId && isStripeSession) {
+    if (!session || session.payment_status !== "paid") {
+      return res.status(200).json({
+        paid: false,
+        status: session ? session.status : "unpaid",
+      });
+    }
+
+    let orderId = session.client_reference_id || session.metadata?.orderId || null;
+    if (!orderId) {
       try {
         const cached = await redisService.get(`checkout:session:${cleanId}`);
         if (cached?.orderId) orderId = cached.orderId;
       } catch (e) {}
     }
 
-    // 2. Look for completed order in Supabase by ID
+    // Look for completed order in Supabase using verified Stripe orderId
     if (orderId) {
       const { data: order } = await supabaseAdmin
         .from("orders")
@@ -341,14 +355,8 @@ exports.getSessionStatus = async (req, res) => {
       }
     }
 
-    // 2. If not yet in DB, check Stripe directly (Self-healing order creation if webhook is delayed)
-    try {
-      const session = await stripe.checkout.sessions.retrieve(cleanId, {
-        expand: ["line_items"],
-      });
-      
-      if (session && session.payment_status === "paid") {
-        console.log(`[SessionStatus Self-Heal] Finalizing paid order directly for session: ${cleanId}`);
+    // If paid in Stripe but webhook hasn't written to DB yet, finalize idempotently
+    console.log(`[SessionStatus Self-Heal] Finalizing paid order directly for session: ${cleanId}`);
 
         // Try to retrieve authoritative cart from Redis
         let cartData = null;
@@ -481,15 +489,6 @@ exports.getSessionStatus = async (req, res) => {
             order: insertedOrder,
           });
         }
-      }
-
-      return res.status(200).json({
-        paid: false,
-        status: session ? session.status : "unpaid",
-      });
-    } catch (stripeErr) {
-      console.warn("[SessionStatus] Stripe retrieve error:", stripeErr.message);
-    }
 
     return res.status(404).json({ error: "Order session not found" });
   } catch (err) {

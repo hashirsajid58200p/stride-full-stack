@@ -23,26 +23,40 @@ const vectorSearch = async (req, res) => {
             return res.status(200).json(cachedResults);
         }
 
-        // 2. Generate embedding for the search query
-        const embedding = await embeddingService.generateEmbedding(normalizedQuery);
-        
-        if (!embedding) throw new Error("Failed to generate embedding for query");
-
-        // 3. Search Supabase using match_products RPC
-        const { data: results, error: rpcError } = await supabaseAdmin.rpc('match_products', {
-            query_embedding: embedding,
-            match_threshold: 0.3,
-            match_count: 10
-        });
-
-        if (rpcError) {
-            throw rpcError;
+        // 2. Generate embedding for the search query; gracefully fall back to SQL keyword search if unavailable
+        let results = null;
+        try {
+            const embedding = await embeddingService.generateEmbedding(normalizedQuery);
+            if (embedding) {
+                const { data: rpcResults, error: rpcError } = await supabaseAdmin.rpc('match_products', {
+                    query_embedding: embedding,
+                    match_threshold: 0.3,
+                    match_count: 10
+                });
+                if (!rpcError && Array.isArray(rpcResults)) {
+                    results = rpcResults;
+                }
+            }
+        } catch (embErr) {
+            console.warn("[Vector Search Fallback]:", embErr.message);
         }
 
-        // Cache vector search results for 10 minutes
-        await redisService.set(cacheKey, results || [], 600);
+        if (results === null) {
+            const cleanTerm = normalizedQuery.replace(/[,%()]/g, " ").trim();
+            const { data: keywordResults, error: kwError } = await supabaseAdmin
+                .from('products')
+                .select('id, name, brand, description, price, tags, main_image_url')
+                .or(`name.ilike.%${cleanTerm}%,brand.ilike.%${cleanTerm}%,description.ilike.%${cleanTerm}%,tags.ilike.%${cleanTerm}%`)
+                .limit(10);
 
-        res.status(200).json(results || []);
+            if (kwError) throw kwError;
+            results = keywordResults || [];
+        }
+
+        // Cache search results for 10 minutes
+        await redisService.set(cacheKey, results, 600);
+
+        res.status(200).json(results);
     } catch (error) {
         return sendError(res, 500, "Vector search failed", error);
     }
