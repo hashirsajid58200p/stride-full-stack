@@ -11,12 +11,13 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.104.1",
+    "aptus-ai-chatbot-widget": "^1.0.19",
     "firebase": "^12.12.1",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "react-helmet-async": "^3.0.0",
     "react-router-dom": "^7.14.2",
-    "socket.io-client": "^4.8.3"
+    "styled-components": "^6.7.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

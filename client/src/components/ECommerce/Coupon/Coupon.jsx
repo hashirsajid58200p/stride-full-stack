@@ -6,6 +6,15 @@ export default function Coupon() {
   const [status, setStatus] = useState("idle"); // 'idle' | 'loading' | 'applied'
   const [appliedCode, setAppliedCode] = useState("");
 
+  const handleReset = () => {
+    localStorage.removeItem("strideAppliedOffer");
+    localStorage.removeItem("strideDiscount");
+    setCode("");
+    setAppliedCode("");
+    setStatus("idle");
+    window.dispatchEvent(new CustomEvent("couponApplied", { detail: { offer: null } }));
+  };
+
   // 1. Initial Load: Check if an offer is already applied in localStorage
   useEffect(() => {
     const savedOfferStr = localStorage.getItem("strideAppliedOffer");
@@ -26,14 +35,6 @@ export default function Coupon() {
       delete window.resetCouponComponent;
     };
   }, []);
-
-  const handleReset = () => {
-    localStorage.removeItem("strideAppliedOffer");
-    localStorage.removeItem("strideDiscount");
-    setCode("");
-    setAppliedCode("");
-    setStatus("idle");
-  };
 
   const handleApply = async () => {
     const trimmedCode = code.trim();

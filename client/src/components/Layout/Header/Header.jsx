@@ -4,6 +4,7 @@ import styles from "./Header.module.css";
 import { useCart } from "../../../context/CartContext";
 import { auth } from "../../../firebaseConfig";
 import { onAuthStateChanged, signOut } from "firebase/auth";
+import { applyTheme } from "../../../utils/theme";
 
 export default function Header() {
   const navigate = useNavigate();
@@ -49,11 +50,7 @@ export default function Header() {
 
   // --- THEME TOGGLE (Zero-Lag Optimized) ---
   useEffect(() => {
-    if (theme === "dark") {
-      document.documentElement.setAttribute("data-theme", "dark");
-    } else {
-      document.documentElement.removeAttribute("data-theme");
-    }
+    applyTheme(theme);
   }, [theme]);
 
   const toggleTheme = () => {

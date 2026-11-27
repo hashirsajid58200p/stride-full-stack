@@ -3,13 +3,10 @@ const cors = require("cors");
 const dotenv = require("dotenv");
 const cloudinary = require("cloudinary").v2;
 const { Resend } = require("resend");
-const http = require("http");
-const { Server } = require("socket.io");
 
 // Initialize environment variables BEFORE importing routes/configs
 dotenv.config();
 
-const firebaseAdmin = require("./config/firebaseAdmin");
 const supabaseAdmin = require("./config/supabaseAdmin");
 const { requireAuth } = require("./middleware/auth");
 const { globalApiLimiter, submissionLimiter } = require("./middleware/rateLimiters");
@@ -19,7 +16,6 @@ const resend = new Resend(process.env.RESEND_API_KEY);
 const authRoutes = require("./routes/authRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
 const currencyRoutes = require("./routes/currencyRoutes");
-const chatRoutes = require("./routes/chatRoutes");
 const aiRoutes = require("./routes/aiRoutes");
 const productRoutes = require("./routes/productRoutes");
 const adminRoutes = require("./routes/adminRoutes");
@@ -27,7 +23,6 @@ const sitemapRoutes = require("./routes/sitemapRoutes");
 const paymentController = require("./controllers/paymentController");
 
 const app = express();
-const server = http.createServer(app);
 
 // Strict CORS allowlist
 const allowedOrigins = (
@@ -48,119 +43,16 @@ const corsOptions = {
   credentials: true,
 };
 
-// 1. Socket.io with authenticated handshake and restricted CORS
-const io = new Server(server, {
-  cors: {
-    origin: allowedOrigins,
-    methods: ["GET", "POST"],
-    credentials: true,
-  },
-});
-
-// Socket.io Auth Middleware
-io.use(async (socket, next) => {
-  const token = socket.handshake.auth?.token;
-  if (!token) {
-    return next(new Error("Authentication required for live support"));
-  }
-  try {
-    if (!firebaseAdmin || !firebaseAdmin.apps || firebaseAdmin.apps.length === 0) {
-      throw new Error("Firebase Admin SDK not initialized");
-    }
-    const decoded = await firebaseAdmin.auth().verifyIdToken(token);
-    socket.user = decoded;
-    next();
-  } catch (err) {
-    console.warn("[Socket Auth Failed]:", err.message);
-    next(new Error("Invalid authentication token"));
-  }
-});
-
-// Helper to save messages to Supabase securely via supabaseAdmin
-const saveMessageToDb = async (userId, text, sender, userName = null) => {
-  try {
-    await supabaseAdmin.from("chat_messages").insert([
-      {
-        user_id: userId,
-        text: text,
-        sender: sender,
-        user_name: userName,
-        created_at: new Date().toISOString(),
-      },
-    ]);
-  } catch (err) {
-    console.error("[Chat DB Save Error]:", err.message);
-  }
-};
-
-// Socket.io Handlers with Verified User Context & Room Isolation
-io.on("connection", (socket) => {
-  console.log(`[WebSocket] Authenticated socket connected: ${socket.id} (UID: ${socket.user?.uid})`);
-
-  socket.on("join-room", (roomId) => {
-    const isAdmin = socket.user?.role === "admin";
-    // Users can only join their own room; Admins can join any room
-    if (isAdmin || roomId === socket.user?.uid) {
-      socket.join(roomId);
-    } else {
-      console.warn(`[Socket Security] Unauthorized room join attempt by ${socket.user?.uid} for room ${roomId}`);
-    }
-  });
-
-  // When an authenticated user sends a message
-  socket.on("send-to-admin", async (data) => {
-    const senderUid = socket.user?.uid;
-    const senderName = socket.user?.name || data?.userName || "Customer";
-    const cleanMessage = String(data?.message || "").slice(0, 1000);
-
-    if (!cleanMessage) return;
-
-    await saveMessageToDb(senderUid, cleanMessage, "user", senderName);
-
-    socket.broadcast.emit("new-customer-message", {
-      userId: senderUid,
-      userName: senderName,
-      message: cleanMessage,
-      timestamp: new Date().toISOString(),
-    });
-  });
-
-  // When an admin replies
-  socket.on("send-to-user", async (data) => {
-    if (socket.user?.role !== "admin") {
-      console.warn(`[Socket Security] Non-admin ${socket.user?.uid} attempted to send admin reply`);
-      return;
-    }
-
-    const targetUserId = data?.userId;
-    const cleanMessage = String(data?.message || "").slice(0, 1000);
-
-    if (!targetUserId || !cleanMessage) return;
-
-    await saveMessageToDb(targetUserId, cleanMessage, "admin");
-
-    io.to(targetUserId).emit("admin-message", {
-      text: cleanMessage,
-      sender: "admin",
-      timestamp: new Date().toISOString(),
-    });
-  });
-
-  socket.on("disconnect", () => {
-    console.log("[WebSocket] Disconnected:", socket.id);
-  });
-});
-
-// 2. Stripe webhook requires raw body for signature verification
+// Stripe webhook requires raw body for signature verification
 app.post(
   "/api/payments/webhook",
   express.raw({ type: "application/json" }),
   paymentController.handleStripeWebhook
 );
 
-// 3. Global middleware
+// Global middleware (6MB body headroom supports deferred data-URI product uploads)
 app.use(cors(corsOptions));
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "6mb" }));
 app.use("/api", globalApiLimiter);
 
 // Configure Cloudinary globally
@@ -170,11 +62,10 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-// 4. Mount API Routes
+// Mount API Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/currency", currencyRoutes);
-app.use("/api/chat", chatRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/admin", adminRoutes);
@@ -323,6 +214,6 @@ app.get("/", (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-  console.log(`Server & WebSocket running on http://localhost:${PORT}`);
+app.listen(PORT, () => {
+  console.log(`Stride Server running on http://localhost:${PORT}`);
 });

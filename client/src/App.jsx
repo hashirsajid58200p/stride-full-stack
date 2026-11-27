@@ -2,6 +2,7 @@ import React, { useEffect, useState, lazy, Suspense } from "react";
 import { Routes, Route, useLocation, Navigate } from "react-router-dom";
 import { useUserRole } from "./hooks/useUserRole";
 import SEO from "./components/SEO/SEO";
+import { applyTheme } from "./utils/theme";
 
 // Components
 import Header from "./components/Layout/Header";
@@ -107,6 +108,31 @@ const GLOBAL_SCHEMA = {
 
 function App() {
   const location = useLocation();
+  const [showChat, setShowChat] = useState(() => {
+    try {
+      const config = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
+      return config.enableChatbot !== false;
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const handleUpdate = () => {
+      try {
+        const config = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
+        setShowChat(config.enableChatbot !== false);
+      } catch {
+        setShowChat(true);
+      }
+    };
+    window.addEventListener("stride_config_updated", handleUpdate);
+    window.addEventListener("storage", handleUpdate);
+    return () => {
+      window.removeEventListener("stride_config_updated", handleUpdate);
+      window.removeEventListener("storage", handleUpdate);
+    };
+  }, []);
 
   // Excluded paths from Header/Footer
   const excludePaths = [
@@ -122,11 +148,7 @@ function App() {
   useEffect(() => {
     const syncTheme = () => {
       const savedTheme = localStorage.getItem("theme") || "light";
-      if (savedTheme === "dark") {
-        document.documentElement.setAttribute("data-theme", "dark");
-      } else {
-        document.documentElement.removeAttribute("data-theme");
-      }
+      applyTheme(savedTheme);
     };
 
     syncTheme();
@@ -195,30 +217,10 @@ function App() {
 
       {/* Global Elements - Always available */}
       <Cart />
-      {(() => {
-        const [showChat, setShowChat] = React.useState(() => {
-          const config = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
-          return config.enableChatbot !== false;
-        });
-
-        React.useEffect(() => {
-          const handleUpdate = () => {
-            const config = JSON.parse(localStorage.getItem("stride_admin_test_config") || "{}");
-            setShowChat(config.enableChatbot !== false);
-          };
-          window.addEventListener("stride_config_updated", handleUpdate);
-          window.addEventListener("storage", handleUpdate);
-          return () => {
-            window.removeEventListener("stride_config_updated", handleUpdate);
-            window.removeEventListener("storage", handleUpdate);
-          };
-        }, []);
-
-        return showChat && location.pathname !== "/order-confirmation" ? <Support /> : null;
-      })()}
+      {showChat && location.pathname !== "/order-confirmation" ? <Support /> : null}
 
       <ScrollToTop />
-      <main>
+      <div className="app-content">
         <ErrorBoundary>
           <Suspense fallback={<RouteLoader />}>
             <Routes>
@@ -255,7 +257,7 @@ function App() {
             </Routes>
           </Suspense>
         </ErrorBoundary>
-      </main>
+      </div>
 
       {/* 2. Footer is rendered on allowed pages */}
       {shouldShowHeaderFooter && <Footer />}

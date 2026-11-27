@@ -134,11 +134,8 @@ export default function ShoppingCart() {
 
         setRecommendations(recommended);
       } catch (err) {
-        console.error("AI Cart recommendations failed, fallback to basic logic:", err);
-        // Fallback to basic random slice excluding cart items
-        const cartIds = new Set(cartItems.map((item) => item.id));
-        const filtered = (data || []).filter((p) => !cartIds.has(p.id));
-        setRecommendations(filtered.slice(0, 4));
+        console.error("AI Cart recommendations failed:", err);
+        setRecommendations([]);
       } finally {
         setLoadingRecs(false);
       }

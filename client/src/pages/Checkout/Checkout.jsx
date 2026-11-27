@@ -31,6 +31,18 @@ export default function Checkout() {
     return () => unsubscribe();
   }, []);
 
+  // Form State
+  const [formData, setFormData] = useState({
+    email: "",
+    fname: "",
+    lname: "",
+    address: "",
+    apartment: "",
+    city: "",
+    postal: "",
+    country: "",
+  });
+
   useEffect(() => {
     if (currentUser) {
       // 1. Name parsing from displayName
@@ -60,18 +72,6 @@ export default function Checkout() {
       }));
     }
   }, [currentUser]);
-
-  // Form State
-  const [formData, setFormData] = useState({
-    email: "",
-    fname: "",
-    lname: "",
-    address: "",
-    apartment: "",
-    city: "",
-    postal: "",
-    country: "",
-  });
   const [countryError, setCountryError] = useState(false);
 
   // Dropdown State
@@ -120,7 +120,7 @@ export default function Checkout() {
     const loadCountries = async () => {
       try {
         // Clone the local copy of countries list so we don't mutate imported ref
-        let localCountries = JSON.parse(JSON.stringify(countriesData));
+        let localCountries = structuredClone(countriesData);
 
         let userCountryName = null;
         try {

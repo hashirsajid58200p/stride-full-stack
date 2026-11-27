@@ -9,6 +9,7 @@ import {
   GoogleAuthProvider 
 } from "firebase/auth";
 import { getApiUrl } from "../../../utils/apiConfig";
+import { ALL_AVATARS, DEFAULT_AVATAR } from "../../../utils/avatars";
 import { auth } from "../../../firebaseConfig";
 import ProfileLoader from "../../UI/ProfileLoader";
 import styles from "./ProfileSettings.module.css";
@@ -167,17 +168,6 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
     }
   };
 
-  const avatars = [
-    "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215293/stride/avatars/yz2oku456mj3xh4qamya.jpg",
-    "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215294/stride/avatars/bevdnnc2b8jh0bpcb1dv.jpg",
-    "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215296/stride/avatars/p6tiuexy6pkr4ewe9ukp.jpg",
-    "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215300/stride/avatars/z0jkdjffyn9ooevaohkx.jpg",
-    "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215287/stride/avatars/yuv5mpzisuuxqsbdozya.jpg",
-    "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215289/stride/avatars/cnswpv2ucstlk58bz7id.png",
-    "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215291/stride/avatars/fuwsj6czu1mgoz8svbls.png",
-    "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215292/stride/avatars/dtwhnqpxxfvvb2supd43.png"
-  ];
-
   const initials = dbUser.fullName
     .split(" ")
     .map((n) => n[0])
@@ -202,7 +192,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
           <div className={styles.avatarGalleryWrapper}>
             <span className={styles.galleryTitle}>Choose From Avatars</span>
             <div className={styles.avatarGallery}>
-              {avatars.map((avatar, idx) => (
+              {ALL_AVATARS.map((avatar, idx) => (
                 <div
                   key={idx}
                   className={`${styles.avatarItem} ${dbUser.avatarUrl === avatar ? styles.activeAvatar : ""}`}
@@ -213,7 +203,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
                     alt={`Avatar ${idx + 1}`}
                     onError={(e) => {
                       e.currentTarget.onerror = null;
-                      e.currentTarget.src = "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215289/stride/avatars/cnswpv2ucstlk58bz7id.png";
+                      e.currentTarget.src = DEFAULT_AVATAR;
                     }}
                   />
                 </div>
@@ -303,12 +293,12 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
           {hasPassword && (
             <div className={styles.formGroup}>
               <label>Current Password</label>
-              <input type="password" required placeholder="Enter current password" value={passwordForm.currentPass} onChange={(e) => setPasswordForm({ ...passwordForm, currentPass: e.target.value })} />
+              <input type="password" autoComplete="current-password" required placeholder="Enter current password" value={passwordForm.currentPass} onChange={(e) => setPasswordForm({ ...passwordForm, currentPass: e.target.value })} />
             </div>
           )}
           <div className={styles.formGroup}>
             <label>New Password</label>
-            <input type="password" required placeholder="Enter new password" value={passwordForm.newPass} onChange={(e) => setPasswordForm({ ...passwordForm, newPass: e.target.value })} />
+            <input type="password" autoComplete="new-password" required placeholder="Enter new password" value={passwordForm.newPass} onChange={(e) => setPasswordForm({ ...passwordForm, newPass: e.target.value })} />
           </div>
         </div>
         <div className={styles.passwordActions}>

@@ -10,6 +10,7 @@ import styles from "./Signup.module.css";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import CustomSelect from "../../components/UI/CustomSelect/CustomSelect";
 import SEO from "../../components/SEO/SEO";
+import { MALE_AVATARS, FEMALE_AVATARS } from "../../utils/avatars";
 
 export default function Signup() {
   const navigate = useNavigate();
@@ -68,29 +69,16 @@ export default function Signup() {
       const user = userCredential.user;
 
       // 2. Assign Avatar based on Gender
-      const maleAvatars = [
-        "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215293/stride/avatars/yz2oku456mj3xh4qamya.jpg",
-        "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215294/stride/avatars/bevdnnc2b8jh0bpcb1dv.jpg",
-        "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215296/stride/avatars/p6tiuexy6pkr4ewe9ukp.jpg",
-        "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215300/stride/avatars/z0jkdjffyn9ooevaohkx.jpg"
-      ];
-      const femaleAvatars = [
-        "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215287/stride/avatars/yuv5mpzisuuxqsbdozya.jpg",
-        "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215289/stride/avatars/cnswpv2ucstlk58bz7id.png",
-        "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215291/stride/avatars/fuwsj6czu1mgoz8svbls.png",
-        "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215292/stride/avatars/dtwhnqpxxfvvb2supd43.png"
-      ];
-
-      let selectedAvatar = maleAvatars[0];
+      let selectedAvatar = MALE_AVATARS[0];
       if (formData.gender === "male") {
         selectedAvatar =
-          maleAvatars[Math.floor(Math.random() * maleAvatars.length)];
+          MALE_AVATARS[Math.floor(Math.random() * MALE_AVATARS.length)];
       } else if (formData.gender === "female") {
         selectedAvatar =
-          femaleAvatars[Math.floor(Math.random() * femaleAvatars.length)];
+          FEMALE_AVATARS[Math.floor(Math.random() * FEMALE_AVATARS.length)];
       } else {
         // Fallback for "Prefer not to say" or empty
-        selectedAvatar = maleAvatars[0];
+        selectedAvatar = MALE_AVATARS[0];
       }
 
       // 3. Attach Full Name & Avatar
@@ -207,6 +195,7 @@ export default function Signup() {
                 <input
                   type="text"
                   id="fullName"
+                  autoComplete="name"
                   required
                   placeholder="Full Name"
                   value={formData.fullName}
@@ -218,6 +207,7 @@ export default function Signup() {
                 <input
                   type="tel"
                   id="mobile"
+                  autoComplete="tel"
                   required
                   placeholder="Mobile Number"
                   value={formData.mobile}
@@ -231,6 +221,8 @@ export default function Signup() {
               <input
                 type="email"
                 id="email"
+                autoComplete="username"
+                spellCheck={false}
                 required
                 placeholder="Email Address"
                 value={formData.email}
@@ -243,6 +235,7 @@ export default function Signup() {
               <input
                 type="text"
                 id="address"
+                autoComplete="street-address"
                 required
                 placeholder="Address"
                 value={formData.address}
@@ -256,6 +249,7 @@ export default function Signup() {
                 <input
                   type="text"
                   id="postalCode"
+                  autoComplete="postal-code"
                   required
                   placeholder="Postal Code"
                   value={formData.postalCode}
@@ -283,6 +277,7 @@ export default function Signup() {
               <input
                 type="password"
                 id="password"
+                autoComplete="new-password"
                 required
                 placeholder="Password"
                 value={formData.password}

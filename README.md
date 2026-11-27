@@ -1,6 +1,6 @@
 ## 👟 Stride — Full Stack Footwear E-Commerce
 
-Stride is a premium full-stack footwear e-commerce platform featuring dynamic, cognitive capabilities and advanced admin controls. It solves the limitations of traditional retail sites by integrating high-dimensional semantic search, a context-aware customer chatbot, automatic currency localization, and weather-aware delivery tracking. The platform delivers a high-performance shopping experience with a clean design aesthetic and responsive interface. 
+Stride is a production-grade full-stack footwear e-commerce platform featuring semantic vector search, multi-currency localization, automated studio product photography, Stripe checkout, and an embedded Aptus AI support assistant with live agent handover. The platform delivers a fast shopping experience with a minimalist design aesthetic and responsive interface across devices. 
 
 ## 🌐 Live Demo
 
@@ -28,22 +28,22 @@ Stride is a premium full-stack footwear e-commerce platform featuring dynamic, c
 - **Multi-Currency Localizer**: Recognizes client location by IP addresses to execute dynamic currency conversion (supporting USD, EUR, GBP, PKR, etc.) using live exchange rates.
 - **Custom Checkout Journey**: Persists shopping cart state locally, validates valid coupons and active flash discounts, and processes payments via Stripe checkout elements.
 
-### 🧠 Cognitive Capabilities
-- **Semantic Product Search**: Resolves search parameters using high-dimensional text embeddings (`text-embedding-004` from Gemini or local Xenova fallbacks) to match database products using cosine distance similarity.
-- **RAG Customer Support Chatbot**: Reads past user order data and semantic product matches to populate custom LLM system prompts, streaming responses in real-time using Server-Sent Events (SSE).
-- **Smart Logistics Officer**: Locates shipping addresses, queries local weather details (extreme rain, snow, temperature thresholds), and prompts LLaMA 3.1 to generate weather-aware, context-aware shipping summaries.
+### 🧠 Cognitive & AI Capabilities
+- **Semantic Product Search**: Resolves natural-language search queries using high-dimensional vector embeddings (`text-embedding-004` / local Xenova fallbacks) via `pgvector` cosine distance similarity.
+- **Aptus AI Customer Support**: Embedded `aptus-ai-chatbot-widget` trained on Stride's catalog, sizing, shipping, and policy knowledge base with voice STT and live support handover.
+- **Studio Product Photography Generator**: Generates colorway studio photography on concrete pedestals via Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`) with deferred Cloudinary persistence on product save.
+- **Smart Logistics Tracking API**: Queries weather conditions alongside order status to generate concise delivery commentary via Groq LLM.
 
 ### 🔐 Authentication & User Accounts
 - **Firebase Authentication**: Secures signup, login, password reset, and session tracking using JWT token exchanges.
-- **Customer Dashboard**: Displays past orders, provides item shipping status tracking updates, and houses account info controls (including account deletion).
+- **Customer Dashboard**: Displays past orders, provides item shipping status tracking updates, cloud-synced wishlist, and account controls (including account deletion).
 
 ### 🛡️ Super Admin Control Panel
 - **Real-Time Analytics Dashboard**: Displays total store sales revenue logs (Line Charts) and item variant stock distributions (Doughnut Charts) using Chart.js.
-- **Variant Product Creator**: Houses forms to map footwear metadata, upload images straight to Cloudinary, assign variant colors, and build size matrices.
+- **Variant Product Creator**: Houses forms to map footwear metadata, render or upload colorway photos directly to Cloudinary, assign variant colors, and build size matrices.
 - **Bulk Inventory Restocker**: Serves a spreadsheet interface to update quantities of sizes 7 to 12 across products simultaneously.
 - **Promotional Planner**: Configures discount coupon thresholds and launches global flash sales.
-- **WebSocket Live Support Desk**: Allows admins to join user chatrooms and reply directly using real-time Socket.io connections.
-- **Sandbox Testing Lab**: Allows testing flags (e.g., enable/disable checkout, chatbot, reviews, and content protection modules which lock right-clicks and drag actions on images/videos).
+- **Sandbox Testing Lab**: Allows testing flags (e.g., enable/disable checkout, support widget, reviews, and content protection modules which lock right-clicks and drag actions on images/videos).
 
 ## 🛠️ Tech Stack
 
@@ -52,23 +52,22 @@ Stride is a premium full-stack footwear e-commerce platform featuring dynamic, c
 |------------|---------|
 | **React 19** | Core SPA framework for building the reactive UI |
 | **Vite** | Tooling and high-performance development server |
-| **Vanilla CSS / CSS Modules** | Custom styles, layout variables, and page transitions |
+| **Vanilla CSS / CSS Modules** | Custom styles, layout variables, and responsive transitions |
 | **React Router DOM v7** | Client-side routing engine |
 | **Firebase Client SDK** | Secure credentials-based authentication |
-| **Socket.io Client** | Real-time live support desk connection |
+| **Aptus AI Chatbot Widget** | Hosted AI assistant widget with live support integration |
 | **Supabase Client SDK** | Direct database read integrations |
 
 ### Backend (Server)
 | Technology | Purpose |
 |------------|---------|
-| **Node.js & Express** | RESTful routing and server-side logic middleware |
-| **Socket.io** | Bidirectional communication server-side gateway |
+| **Node.js & Express** | RESTful routing, auth verification, and API middleware |
 | **Firebase Admin SDK** | Backend validation for client JWT auth tokens |
-| **Stripe SDK** | Secure credit card transaction sessions |
-| **Cloudinary SDK** | Automated media uploading and deletion |
+| **Stripe SDK** | Secure credit card transaction sessions & webhooks |
+| **Cloudinary SDK** | Automated media uploading and asset cleanup |
+| **Cloudflare Workers AI** | `FLUX.1-schnell` studio product image generation |
 | **Resend SDK** | Contact form routing and newsletter updates |
-| **Google Generative AI SDK** | Gemini `text-embedding-004` embedding creator |
-| **Xenova Transformers** | Local execution fallback for embeddings generation |
+| **Google Generative AI / Xenova** | Vector embedding generation for semantic search |
 
 ### Database & Infrastructure
 | Technology | Purpose |
@@ -130,15 +129,11 @@ stride-full-stack/
 | `GET` | `/api/currency` | Retrieves current exchange rates for currency mapping |
 | `GET` | `/api/currency/detect-ip` | Geolocates IP to return localized currency settings |
 
-### AI Logistics Routes
+### AI & Studio Media Routes
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/api/ai/track-order` | Compiles custom weather-aware delivery alerts using LLaMA 3.1 |
-
-### Chat Routes
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/chat/ask` | Initiates SSE streaming RAG chatbot support completions |
+| `POST` | `/api/ai/track-order` | Compiles custom weather-aware delivery commentary |
+| `POST` | `/api/ai/generate-product-image` | Renders studio sneaker photography via Cloudflare Workers AI |
 
 ### Utility & Global Actions (Root Server Routes)
 | Method | Endpoint | Description |
@@ -222,14 +217,6 @@ The database uses PostgreSQL on Supabase with the `pgvector` extension enabled.
 - `rating` — integer — Star count rating (1 to 5)
 - `text` — text — Written review details
 - `created_at` — timestamp — Submission date
-
-### `chat_messages` Table
-- `id` — bigint (Primary Key, Auto-increment)
-- `user_id` — text (Not Null) — Firebase user ID or active session code
-- `user_name` — text — Customer name
-- `text` — text (Not Null) — Chat dialogue message
-- `sender` — text (Not Null) — Message author type ('user', 'admin', 'ai')
-- `created_at` — timestamp — Delivery timestamp
 
 ## 🏗️ DevOps & Cloud Deployment Architecture
 

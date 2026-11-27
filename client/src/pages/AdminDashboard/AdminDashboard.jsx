@@ -4,7 +4,6 @@ import { getApiUrl } from "../../utils/apiConfig";
 import { signOut, onAuthStateChanged } from "firebase/auth";
 import { auth } from "../../firebaseConfig";
 import styles from "./AdminDashboard.module.css";
-import LiveChat from "../../components/Admin/LiveChat/LiveChat";
 import ProfileSettings from "../../components/ECommerce/ProfileSettings/ProfileSettings";
 import OverviewSection from "./sections/OverviewSection";
 import ProductsSection from "./sections/ProductsSection";
@@ -16,6 +15,7 @@ import TestingLabSection from "./sections/TestingLabSection";
 import CustomScrollbar from "../../components/UI/CustomScrollbar";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import { printOrderInvoice, exportOrdersToCSV } from "../../utils/orderExportUtils";
+import { applyTheme } from "../../utils/theme";
 import SEO from "../../components/SEO/SEO";
 
 
@@ -376,7 +376,7 @@ export default function AdminDashboard() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
+    applyTheme(theme);
   }, [theme]);
 
   // ==========================================
@@ -1595,8 +1595,6 @@ export default function AdminDashboard() {
         return "Delivery Options";
       case "profile":
         return "Personal Information";
-      case "live-chat":
-        return "Live Chat";
       case "testing":
         return "Testing Lab";
       default:
@@ -1620,8 +1618,6 @@ export default function AdminDashboard() {
         return "Manage shipping methods and costs.";
       case "profile":
         return "Update your account details and security preferences.";
-      case "live-chat":
-        return "Connect with your customers in real-time.";
       case "testing":
         return "Configure sandbox restrictions for administrative testing.";
       default:
@@ -1655,7 +1651,7 @@ export default function AdminDashboard() {
     <React.Fragment>
       <SEO
         title="Admin Dashboard"
-        description="Stride administrative control panel for managing products, inventory, orders, discounts, and real-time live chat."
+        description="Stride administrative control panel for managing products, inventory, orders, discounts, and store operations."
         noindex={true}
       />
       <div className={`${styles["admin-layout"]} ${isSidebarCollapsed ? styles.collapsed : ""}`}>
@@ -1700,7 +1696,6 @@ export default function AdminDashboard() {
                 { id: "inventory", icon: "boxes", label: "Inventory" },
                 { id: "orders", icon: "cart-check", label: "Orders" },
                 { id: "delivery", icon: "truck", label: "Delivery" },
-                { id: "live-chat", icon: "chat-dots", label: "Live Chat" },
                 { id: "testing", icon: "flask", label: "Testing Lab" },
               ].map((item) => (
                 <li className={styles["nav-item"]} key={item.id}>
@@ -2055,12 +2050,6 @@ export default function AdminDashboard() {
               />
             )}
 
-            {activeView === "live-chat" && (
-              <div className={styles["view-section"]} style={{ display: "block" }}>
-                <LiveChat />
-              </div>
-            )}
-
             {activeView === "testing" && (
               <TestingLabSection 
                 styles={styles}
@@ -2217,12 +2206,12 @@ export default function AdminDashboard() {
                         {isGeneratingAllAi ? (
                           <>
                             <span className={styles["ai-spinner"]}></span>
-                            <span>Generating All ({colorBlocks.length})...</span>
+                            <span>Rendering Studio Set ({colorBlocks.length})...</span>
                           </>
                         ) : (
                           <>
-                            <i className="bi bi-cpu"></i>
-                            <span>Generate All with AI</span>
+                            <i className="bi bi-camera"></i>
+                            <span>Generate Studio Set</span>
                           </>
                         )}
                       </button>
@@ -2269,8 +2258,8 @@ export default function AdminDashboard() {
                             <div className={styles["ai-loading-box"]}>
                               <div className={styles["ai-pulse-ring"]}></div>
                               <div className={styles["ai-loading-text"]}>
-                                <strong>Rendering {block.color} Edition...</strong>
-                                <span>Generating photorealistic studio footwear photo</span>
+                                <strong>Rendering {block.color} Colorway...</strong>
+                                <span>Composing studio sneaker photography</span>
                               </div>
                             </div>
                           ) : (block.file || block.existingUrl) ? (
@@ -2305,11 +2294,11 @@ export default function AdminDashboard() {
                                 <div className={styles["media-source-tag"]}>
                                   {block.existingUrl && !block.file ? (
                                     <span className={styles["badge-ai"]}>
-                                      <i className="bi bi-cpu"></i> AI Generated
+                                      <i className="bi bi-camera"></i> Studio Render
                                     </span>
                                   ) : (
                                     <span className={styles["badge-file"]}>
-                                      <i className="bi bi-image"></i> Local File
+                                      <i className="bi bi-image"></i> Uploaded File
                                     </span>
                                   )}
                                   <span className={styles["media-status-text"]}>
@@ -2328,7 +2317,7 @@ export default function AdminDashboard() {
                                     title="Generate a new variation with AI"
                                   >
                                     <i className="bi bi-arrow-repeat"></i>
-                                    <span>Re-generate AI</span>
+                                    <span>Regenerate</span>
                                   </button>
 
                                   <label className={styles["btn-action-upload"]}>
@@ -2377,11 +2366,11 @@ export default function AdminDashboard() {
                                   }
                                 >
                                   <div className={styles["dropzone-ai-icon"]}>
-                                    <i className="bi bi-cpu"></i>
+                                    <i className="bi bi-camera"></i>
                                   </div>
                                   <div className={styles["dropzone-ai-content"]}>
-                                    <strong>Generate with AI</strong>
-                                    <span>Studio photo for {block.color}</span>
+                                    <strong>Generate Studio Photo</strong>
+                                    <span>Render {block.color} colorway</span>
                                   </div>
                                 </button>
 

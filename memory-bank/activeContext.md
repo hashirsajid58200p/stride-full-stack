@@ -20,13 +20,15 @@
   - Maintained as manual `workflow_dispatch` pipelines ready for enterprise AWS deployment whenever OIDC IAM role secrets are provisioned.
 
 ## Recent Updates & Cloud Asset Management
+- **Aptus AI Chatbot & Legacy Chat Cleanup**:
+  - Replaced legacy SSE Groq chatbot (`/api/chat`) and Socket.io admin `LiveChat` with `aptus-ai-chatbot-widget` in `client/src/components/Layout/Support/Support.jsx`.
+  - Added automatic session recovery in `Support.jsx` so stale non-`"active"` `aptus_visitor_id` keys rotate cleanly.
+- **Cloudflare Workers AI Studio Image Generation**:
+  - Migrated `/api/ai/generate-product-image` (`server/controllers/aiController.js`) from retired Pollinations to Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`) with Stride's concrete-pedestal studio prompt.
+  - Removed `LiveChat`, `socket.io`, `chatRoutes.js`, `chatController.js`, and obsolete audit docs (`ROUND_2_CHANGES.md`, `SECURITY_FIXES.md`).
 - **Cloudinary Storage Optimization**:
-  - All avatars organized under canonical `stride/avatars/` (8 canonical avatars verified).
-  - Legacy root `stride_avatars/*` and obsolete profiles (`FSociety_rcy0vf`) removed.
-  - Reviews referencing old profile updated in Supabase.
-- **Deferred AI Product Image Uploads**:
-  - `/api/ai/generate-product-image` returns preview URLs directly without uploading to Cloudinary upon generation.
-  - Image assets are uploaded to Cloudinary (`stride/products`) strictly when the admin saves the product, eliminating orphaned assets.
+  - All avatars organized under canonical `stride/avatars/` (canonical 3D clay avatars restored and linked in `client/src/utils/avatars.js`).
+  - `/api/ai/generate-product-image` returns base64 preview URLs directly without uploading to Cloudinary upon generation; assets persist to Cloudinary (`stride/products`) only when saved.
 - **Multi-System Product Deletion**:
   - Product deletion via admin controller automatically purges associated images from Cloudinary while simultaneously removing records from Supabase and cache from Redis.
 - **Notion Project Secrets Vault Backup**:

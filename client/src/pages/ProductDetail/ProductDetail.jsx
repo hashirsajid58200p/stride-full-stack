@@ -119,6 +119,13 @@ export default function ProductDetail() {
     avgRating = Math.round(totalRating / reviewCount);
   }
 
+  const handleCloseLightbox = () => {
+    setIsLightboxOpen(false);
+    setZoomScale(1);
+    setDragOffset({ x: 0, y: 0 });
+    setIsDragging(false);
+  };
+
   // Close Modals / Lightbox on Escape key press
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -138,13 +145,6 @@ export default function ProductDetail() {
       navigate(`/products/${canonicalSlug}`, { replace: true });
     }
   }, [product, rawId, slug, navigate]);
-
-  const handleCloseLightbox = () => {
-    setIsLightboxOpen(false);
-    setZoomScale(1);
-    setDragOffset({ x: 0, y: 0 });
-    setIsDragging(false);
-  };
 
   // Passive wheel zoom listener on Lightbox Overlay
   useEffect(() => {
@@ -293,7 +293,7 @@ export default function ProductDetail() {
 
         // Setup Sizes
         if (data.product_sizes && data.product_sizes.length > 0) {
-          const sorted = [...data.product_sizes].sort(
+          const sorted = data.product_sizes.toSorted(
             (a, b) => parseFloat(a.size) - parseFloat(b.size),
           );
           const firstAvailable = sorted.find((s) => s.stock_quantity > 0);

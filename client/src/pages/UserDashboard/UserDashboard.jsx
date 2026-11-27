@@ -13,6 +13,7 @@ import Wishlist from "../../components/ECommerce/Wishlist";
 import ProfileLoader from "../../components/UI/ProfileLoader";
 import ProfileSettings from "../../components/ECommerce/ProfileSettings/ProfileSettings";
 import SEO from "../../components/SEO/SEO";
+import { applyTheme } from "../../utils/theme";
 import styles from "./UserDashboard.module.css";
 
 const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dwagwbklz/image/upload";
@@ -22,7 +23,7 @@ export default function UserDashboard() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = searchParams.get("view") || "dashboard";
-  const { cartItems, setIsCartOpen } = useCart();
+  const { cartItems, setIsCartOpen, addToCart } = useCart();
 
   // App State
   const [user, setUser] = useState(null);
@@ -63,26 +64,6 @@ export default function UserDashboard() {
   // ==========================================
   // INITIALIZATION & AUTH
   // ==========================================
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      if (currentUser) {
-        const role = localStorage.getItem("userRole");
-        if (role === "admin") {
-          navigate("/admin-dashboard", { replace: true });
-        } else {
-          initUserData(currentUser);
-          setAuthLoading(false);
-        }
-      } else {
-        const currentPath = window.location.pathname + window.location.search;
-        navigate(`/login?redirect=${encodeURIComponent(currentPath)}`, { replace: true });
-        setAuthLoading(false);
-      }
-    });
-
-    return () => unsubscribe();
-  }, [navigate, activeView]);
-
   const initUserData = (currentUser) => {
     setUser(currentUser);
     let extraData = { phone: "", address: "", postalCode: "", avatarUrl: "" };
@@ -103,6 +84,26 @@ export default function UserDashboard() {
       avatarUrl: activeAvatarUrl || null,
     });
   };
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (currentUser) {
+        const role = localStorage.getItem("userRole");
+        if (role === "admin") {
+          navigate("/admin-dashboard", { replace: true });
+        } else {
+          initUserData(currentUser);
+          setAuthLoading(false);
+        }
+      } else {
+        const currentPath = window.location.pathname + window.location.search;
+        navigate(`/login?redirect=${encodeURIComponent(currentPath)}`, { replace: true });
+        setAuthLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [navigate, activeView]);
 
   // ==========================================
   // DATA FETCHING
@@ -189,11 +190,11 @@ export default function UserDashboard() {
     const newTheme = theme === "dark" ? "light" : "dark";
     setTheme(newTheme);
     localStorage.setItem("theme", newTheme);
-    document.documentElement.setAttribute("data-theme", newTheme);
+    applyTheme(newTheme);
   };
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
+    applyTheme(theme);
   }, [theme]);
 
   // Click Outside
@@ -821,7 +822,9 @@ export default function UserDashboard() {
                         </div>
                       ))}
                       <button
+                        type="button"
                         className={`${styles["btn-outline"]} ${styles["w-100"]} ${styles["mt-3"]}`}
+                        onClick={() => window.dispatchEvent(new CustomEvent("stride_open_chatbot"))}
                       >
                         Chat with us
                       </button>

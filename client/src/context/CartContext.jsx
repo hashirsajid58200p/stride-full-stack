@@ -10,6 +10,14 @@ export function CartProvider({ children }) {
   const [discount, setDiscount] = useState(
     parseFloat(localStorage.getItem("strideDiscount")) || 0,
   );
+  const [appliedOffer, setAppliedOffer] = useState(() => {
+    try {
+      const saved = localStorage.getItem("strideAppliedOffer");
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [flashSales, setFlashSales] = useState([]);
 
   // Fetch active flash sales to sync cart prices
@@ -67,6 +75,56 @@ export function CartProvider({ children }) {
     localStorage.setItem("strideCart", JSON.stringify(cartItems));
   }, [cartItems]);
 
+  // Listen for coupon application / reset events globally
+  useEffect(() => {
+    const handleCouponApplied = (e) => {
+      const offer = e?.detail?.offer || null;
+      setAppliedOffer(offer);
+      if (offer) {
+        localStorage.setItem("strideAppliedOffer", JSON.stringify(offer));
+      } else {
+        localStorage.removeItem("strideAppliedOffer");
+      }
+    };
+    window.addEventListener("couponApplied", handleCouponApplied);
+    return () => window.removeEventListener("couponApplied", handleCouponApplied);
+  }, []);
+
+  // Reactive discount calculation shared across Cart Drawer, /cart, and /checkout
+  useEffect(() => {
+    if (!appliedOffer || cartItems.length === 0) {
+      if (discount !== 0) {
+        setDiscount(0);
+        localStorage.setItem("strideDiscount", "0");
+      }
+      return;
+    }
+
+    let calculatedDiscount = 0;
+    if (appliedOffer.type === "coupon") {
+      const mostExpensive = cartItems.reduce(
+        (maxItem, item) => (item.price > maxItem.price ? item : maxItem),
+        cartItems[0],
+      );
+      calculatedDiscount = mostExpensive.price * (appliedOffer.discount_percentage / 100);
+    } else if (appliedOffer.type === "product") {
+      const targetItem = cartItems.find((item) => item.id === appliedOffer.target_product_id);
+      if (!targetItem) {
+        setAppliedOffer(null);
+        localStorage.removeItem("strideAppliedOffer");
+        setDiscount(0);
+        localStorage.setItem("strideDiscount", "0");
+        return;
+      }
+      calculatedDiscount = targetItem.price * (targetItem.quantity || 1) * (appliedOffer.discount_percentage / 100);
+    }
+
+    if (Math.abs(discount - calculatedDiscount) > 0.01) {
+      setDiscount(calculatedDiscount);
+      localStorage.setItem("strideDiscount", calculatedDiscount.toString());
+    }
+  }, [cartItems, appliedOffer, discount]);
+
   const addToCart = (product) => {
     setCartItems((prev) => {
       const existing = prev.find(
@@ -107,8 +165,10 @@ export function CartProvider({ children }) {
 
   const clearCart = () => {
     setCartItems([]);
+    setAppliedOffer(null);
     setDiscount(0);
     localStorage.removeItem("strideDiscount");
+    localStorage.removeItem("strideAppliedOffer");
   };
 
   return (

@@ -212,6 +212,8 @@ export default function Login() {
               <input
                 type="email"
                 id="email"
+                autoComplete="username"
+                spellCheck={false}
                 required
                 placeholder="Email Address"
                 value={formData.email}
@@ -230,6 +232,7 @@ export default function Login() {
               <input
                 type="password"
                 id="password"
+                autoComplete="current-password"
                 required
                 placeholder="Password"
                 value={formData.password}

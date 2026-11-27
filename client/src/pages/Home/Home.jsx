@@ -4,6 +4,7 @@ import ProductCards from "../../components/ECommerce/ProductCards";
 import SkeletonAnimation from "../../components/UI/SkeletonAnimation";
 import Newsletter from "../../components/UI/Newsletter";
 import SEO from "../../components/SEO/SEO";
+import { DEFAULT_AVATAR } from "../../utils/avatars";
 import styles from "./Home.module.css";
 
 // Brand Logo Data Arrays
@@ -218,7 +219,7 @@ export default function Home() {
 
             if (history.length === 0) {
               // First-time user: Shuffle and show exactly 10 reviews
-              const shuffled = [...data].sort(() => 0.5 - Math.random());
+              const shuffled = data.toSorted(() => 0.5 - Math.random());
               setCustomerReviews(shuffled.slice(0, 10));
             } else {
               // User behavior-based scoring
@@ -669,7 +670,7 @@ export default function Home() {
                         loading="lazy"
                         onError={(e) => {
                           e.currentTarget.onerror = null;
-                          e.currentTarget.src = "https://res.cloudinary.com/dwagwbklz/image/upload/v1779215289/stride/avatars/cnswpv2ucstlk58bz7id.png";
+                          e.currentTarget.src = DEFAULT_AVATAR;
                         }}
                       />
                     ) : (
