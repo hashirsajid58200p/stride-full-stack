@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
+import { getApiUrl } from "../../../utils/apiConfig";
 import styles from "./Reviews.module.css";
 
 const EMOJIS = ["🔥", "👟", "😍", "💯", "⭐", "👌", "👍", "😎", "✨", "🏃‍♂️"];
@@ -179,19 +180,21 @@ export default function Reviews({ productId, onRatingUpdate }) {
     setIsSubmitting(true);
 
     try {
-      const { error } = await window.supabase.from("reviews").insert([
-        {
-          product_id: productId,
-          user_id: user.uid,
-          user_name: user.displayName || "Verified Buyer",
-          user_photo_url: user.photoURL || null,
-          rating: parseInt(selectedRating),
-          review_text: reviewText,
-          created_at: new Date().toISOString(),
+      const token = await user.getIdToken();
+      const response = await fetch(getApiUrl(`/api/products/${productId}/reviews`), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`,
         },
-      ]);
-
-      if (error) throw error;
+        body: JSON.stringify({
+          rating: parseInt(selectedRating, 10),
+          review_text: reviewText,
+          user_name: user.displayName || "Verified Buyer",
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Failed to submit review.");
 
       if (window.showToast)
         window.showToast("Review submitted successfully!", "success");

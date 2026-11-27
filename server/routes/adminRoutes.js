@@ -21,6 +21,7 @@ router.post("/offers", adminController.createOffer);
 router.delete("/offers/:id", adminController.deleteOffer);
 
 // Orders
+router.get("/orders", adminController.getOrders);
 router.put("/orders/:id/status", adminController.updateOrderStatus);
 router.put("/orders/:id/tracking", adminController.updateOrderTracking);
 router.delete("/orders/:id", adminController.deleteOrder);
@@ -29,6 +30,8 @@ router.delete("/orders/:id", adminController.deleteOrder);
 router.put("/delivery-options/:id", adminController.updateDeliveryOption);
 
 // Notifications
+router.get("/notifications", adminController.getNotifications);
+router.post("/notifications", adminController.createNotification);
 router.put("/notifications/:id/read", adminController.markNotificationRead);
 router.delete("/notifications/:id", adminController.deleteNotification);
 

@@ -113,13 +113,13 @@ export default function UserDashboard() {
 
     const fetchData = async () => {
       try {
-        // Orders - Query by normalized customer email
-        const cleanUserEmail = (user.email || "").trim().toLowerCase();
-        const { data: ordersData } = await window.supabase
-          .from("orders")
-          .select("*")
-          .ilike("email", cleanUserEmail)
-          .order("created_at", { ascending: false });
+        // Orders - Fetch authenticated user's orders via backend API (RLS protected)
+        const token = await user.getIdToken();
+        const ordersRes = await fetch(getApiUrl("/api/payments/my-orders"), {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const ordersJson = await ordersRes.json();
+        const ordersData = ordersRes.ok ? ordersJson.orders : [];
 
         if (ordersData) {
           const processed = ordersData.map((order) => {

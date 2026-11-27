@@ -317,19 +317,21 @@ export default function AdminDashboard() {
             address: extraData.address || "",
           });
 
-          // Define global notification helper
+          // Define global notification helper (proxied via admin backend for RLS security)
           window.createNotification = async (type, title, message, relatedId = null) => {
             try {
-              await window.supabase.from("platform_notifications").insert([
-                {
+              const headers = await getAuthHeaders();
+              if (!headers.Authorization) return;
+              await fetch(getApiUrl("/api/admin/notifications"), {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
                   type,
                   title,
                   message,
                   related_id: relatedId,
-                  is_read: false,
-                  created_at: new Date().toISOString(),
-                },
-              ]);
+                }),
+              });
             } catch (err) {
               console.error("Global Notification Error:", err);
             }
@@ -385,11 +387,13 @@ export default function AdminDashboard() {
   const fetchData = async () => {
     if (!window.supabase) return;
     try {
-      // 1. Orders
-      const { data: oData } = await window.supabase
-        .from("orders")
-        .select("*")
-        .order("created_at", { ascending: false });
+      // 1. Orders (proxied via admin backend for RLS security)
+      const authHeaders = await getAuthHeaders();
+      const ordersRes = await fetch(getApiUrl("/api/admin/orders"), {
+        headers: authHeaders,
+      });
+      const ordersJson = await ordersRes.json();
+      const oData = ordersRes.ok ? ordersJson.orders : [];
       let income = 0;
       let salesMap = {};
       const processedOrders = (oData || []).map((order) => {
@@ -458,13 +462,14 @@ export default function AdminDashboard() {
         .select("*, products(name)");
       if (offData) setOffers(offData);
 
-      // 5. Notifications
-      const { data: nData } = await window.supabase
-        .from("platform_notifications")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(30);
-      if (nData) setNotifications(nData);
+      // 5. Notifications (proxied via admin backend for RLS security)
+      const notifsRes = await fetch(getApiUrl("/api/admin/notifications"), {
+        headers: authHeaders,
+      });
+      const notifsJson = await notifsRes.json();
+      if (notifsRes.ok && notifsJson.notifications) {
+        setNotifications(notifsJson.notifications);
+      }
     } catch (err) {
       console.error("Dashboard Fetch Error:", err);
     }

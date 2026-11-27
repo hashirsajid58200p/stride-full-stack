@@ -497,3 +497,28 @@ exports.getSessionStatus = async (req, res) => {
     res.status(500).json({ error: "Failed to retrieve order status" });
   }
 };
+
+/**
+ * Authenticated customer order history (replaces direct client queries on orders table)
+ */
+exports.getMyOrders = async (req, res) => {
+  try {
+    const cleanEmail = (req.user?.email || "").trim().toLowerCase();
+    if (!cleanEmail) {
+      return res.status(200).json({ success: true, orders: [] });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from("orders")
+      .select("*")
+      .ilike("email", cleanEmail)
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    return res.status(200).json({ success: true, orders: data || [] });
+  } catch (err) {
+    console.error("[GetMyOrders] Error fetching customer orders:", err.message);
+    return res.status(500).json({ error: "Failed to retrieve customer orders" });
+  }
+};

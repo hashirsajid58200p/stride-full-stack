@@ -89,4 +89,65 @@ const syncProductEmbedding = async (req, res) => {
     }
 };
 
-module.exports = { vectorSearch, syncProductEmbedding };
+/**
+ * Create an authenticated product review (replaces direct anon DB inserts)
+ */
+const createReview = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { rating, review_text, user_name } = req.body;
+
+        if (!id) {
+            return res.status(400).json({ error: "Product ID is required" });
+        }
+
+        const parsedRating = parseInt(rating, 10);
+        if (Number.isNaN(parsedRating) || parsedRating < 1 || parsedRating > 5) {
+            return res.status(400).json({ error: "Rating must be between 1 and 5" });
+        }
+
+        const cleanText = typeof review_text === 'string' ? review_text.trim().slice(0, 2000) : '';
+        if (!cleanText) {
+            return res.status(400).json({ error: "Review text is required" });
+        }
+
+        const { data: product, error: prodError } = await supabaseAdmin
+            .from('products')
+            .select('id')
+            .eq('id', id)
+            .maybeSingle();
+
+        if (prodError || !product) {
+            return res.status(404).json({ error: "Product not found" });
+        }
+
+        const displayName =
+            req.user?.name ||
+            (typeof user_name === 'string' && user_name.trim()) ||
+            "Verified Buyer";
+
+        const { data, error } = await supabaseAdmin
+            .from('reviews')
+            .insert([
+                {
+                    product_id: id,
+                    user_id: req.user.uid,
+                    user_name: displayName.slice(0, 100),
+                    user_photo_url: req.user?.picture || null,
+                    rating: parsedRating,
+                    review_text: cleanText,
+                    created_at: new Date().toISOString(),
+                },
+            ])
+            .select()
+            .single();
+
+        if (error) throw error;
+
+        return res.status(201).json({ success: true, review: data });
+    } catch (error) {
+        return sendError(res, 500, "Failed to submit review", error);
+    }
+};
+
+module.exports = { vectorSearch, syncProductEmbedding, createReview };

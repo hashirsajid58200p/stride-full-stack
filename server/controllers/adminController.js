@@ -546,3 +546,64 @@ exports.deleteNotification = async (req, res) => {
     return sendError(res, 500, "Failed to delete notification", error);
   }
 };
+
+exports.getOrders = async (req, res) => {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("orders")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    return res.status(200).json({ success: true, orders: data || [] });
+  } catch (error) {
+    return sendError(res, 500, "Failed to fetch orders", error);
+  }
+};
+
+exports.getNotifications = async (req, res) => {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("platform_notifications")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(30);
+
+    if (error) throw error;
+
+    return res.status(200).json({ success: true, notifications: data || [] });
+  } catch (error) {
+    return sendError(res, 500, "Failed to fetch notifications", error);
+  }
+};
+
+exports.createNotification = async (req, res) => {
+  try {
+    const { type, title, message, related_id = null } = req.body;
+    if (!type || !title || !message) {
+      return res.status(400).json({ error: "type, title, and message are required" });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from("platform_notifications")
+      .insert([
+        {
+          type: String(type).trim().slice(0, 64),
+          title: String(title).trim().slice(0, 200),
+          message: String(message).trim().slice(0, 1000),
+          related_id: related_id ? String(related_id).slice(0, 128) : null,
+          is_read: false,
+          created_at: new Date().toISOString(),
+        },
+      ])
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    return res.status(201).json({ success: true, notification: data });
+  } catch (error) {
+    return sendError(res, 500, "Failed to create notification", error);
+  }
+};
