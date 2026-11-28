@@ -656,7 +656,7 @@ export default function UserDashboard() {
                 </div>
                 <div className={styles["banner-image"]}>
                   <img
-                    src="/images/backgrounds/client_dashboard_background.jpg"
+                    src="/images/backgrounds/client_dashboard_background.webp"
                     alt="Dash"
                     className={styles["banner-graphic"]}
                   />

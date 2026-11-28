@@ -256,7 +256,7 @@
 /* Right Side: Image */
 .split-card-right {
   flex: 1;
-  background-image: url("/images/backgrounds/login_background.jpg");
+  background-image: url("/images/backgrounds/login_background.webp");
   background-size: cover;
   background-position: center;
   position: relative;

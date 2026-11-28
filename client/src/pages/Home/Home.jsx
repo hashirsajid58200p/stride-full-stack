@@ -422,7 +422,7 @@ export default function Home() {
       <section className={styles.hero}>
         {isMobileHero ? (
           <img
-            src="/images/backgrounds/hero_background_mobile.jpg"
+            src="/images/backgrounds/hero_background_mobile.webp"
             alt="Stride Hero"
             className={styles["hero-mobile-img"]}
             fetchPriority="high"
@@ -434,7 +434,8 @@ export default function Home() {
             muted 
             loop 
             playsInline 
-            preload="metadata"
+            poster="/images/backgrounds/hero_poster.webp"
+            preload="auto"
           >
             <source src="/videos/hero_background.mp4" type="video/mp4" />
           </video>
@@ -738,7 +739,7 @@ export default function Home() {
       </section>
 
       {/* NEWSLETTER */}
-      <Newsletter bgImage="/images/backgrounds/newsletter_background.jpeg" />
+      <Newsletter bgImage="/images/backgrounds/newsletter_background.webp" />
 
       {/* FEATURES STRIP */}
       <section className={styles["features-strip"]}>

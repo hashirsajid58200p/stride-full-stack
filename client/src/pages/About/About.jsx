@@ -44,7 +44,7 @@ export default function About() {
 
               <div className={styles["story-image-content"]}>
                 <img
-                  src="/images/backgrounds/about_section_1.jpg"
+                  src="/images/backgrounds/about_section_1.webp"
                   alt="Our Story"
                   className={styles["story-image"]}
                 />
@@ -136,7 +136,7 @@ export default function About() {
             </div>
           </div>
         </section>
-        <Newsletter bgImage="/images/backgrounds/newsletter_about_background.jpg" />
+        <Newsletter bgImage="/images/backgrounds/newsletter_about_background.webp" />
       </main>
     </>
   );

@@ -5,7 +5,7 @@
   position: relative;
   padding: 8rem 0;
   /* Default background, overridden by inline style in React if a prop is passed */
-  background-image: url("/images/backgrounds/newsletter_background.jpeg");
+  background-image: url("/images/backgrounds/newsletter_background.webp");
   background-size: cover;
   background-position: center;
   text-align: center;
