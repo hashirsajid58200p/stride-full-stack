@@ -1,11 +1,17 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect } from "react";
+import { useOffers } from "./OfferContext";
 
 const CartContext = createContext();
 
 export function CartProvider({ children }) {
-  const [cartItems, setCartItems] = useState(
-    JSON.parse(localStorage.getItem("strideCart")) || [],
-  );
+  const { flashSales, refreshFlashSales } = useOffers();
+  const [cartItems, setCartItems] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("strideCart")) || [];
+    } catch {
+      return [];
+    }
+  });
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [discount, setDiscount] = useState(
     parseFloat(localStorage.getItem("strideDiscount")) || 0,
@@ -18,27 +24,14 @@ export function CartProvider({ children }) {
       return null;
     }
   });
-  const [flashSales, setFlashSales] = useState([]);
-
-  // Fetch active flash sales to sync cart prices
-  const fetchFlashSales = async () => {
-    if (!window.supabase) return;
-    try {
-      const { data } = await window.supabase
-        .from("offers")
-        .select("*")
-        .eq("type", "flash_sale")
-        .eq("status", "Active");
-      setFlashSales(data || []);
-    } catch (e) {}
-  };
 
   useEffect(() => {
-    fetchFlashSales();
-    // Listen for global refresh
-    window.addEventListener("refreshFlashSales", fetchFlashSales);
-    return () => window.removeEventListener("refreshFlashSales", fetchFlashSales);
-  }, []);
+    const handleRefresh = () => {
+      if (refreshFlashSales) refreshFlashSales();
+    };
+    window.addEventListener("refreshFlashSales", handleRefresh);
+    return () => window.removeEventListener("refreshFlashSales", handleRefresh);
+  }, [refreshFlashSales]);
 
   // 1. Sync cart to LocalStorage (DEDICATED)
   useEffect(() => {
@@ -49,7 +42,8 @@ export function CartProvider({ children }) {
   useEffect(() => {
     if (flashSales.length === 0) return;
 
-    setCartItems(prev => {
+    const t = setTimeout(() => {
+      setCartItems(prev => {
       let changed = false;
       const updated = prev.map(item => {
         const sale = flashSales.find(s => s.target_product_id === item.id) || 
@@ -67,7 +61,9 @@ export function CartProvider({ children }) {
       });
 
       return changed ? updated : prev;
-    });
+      });
+    }, 0);
+    return () => clearTimeout(t);
   }, [flashSales]); // ONLY re-run when flashSales change
 
   // Sync with LocalStorage whenever cart changes
@@ -92,7 +88,8 @@ export function CartProvider({ children }) {
 
   // Reactive discount calculation shared across Cart Drawer, /cart, and /checkout
   useEffect(() => {
-    if (!appliedOffer || cartItems.length === 0) {
+    const t = setTimeout(() => {
+      if (!appliedOffer || cartItems.length === 0) {
       if (discount !== 0) {
         setDiscount(0);
         localStorage.setItem("strideDiscount", "0");
@@ -119,10 +116,12 @@ export function CartProvider({ children }) {
       calculatedDiscount = targetItem.price * (targetItem.quantity || 1) * (appliedOffer.discount_percentage / 100);
     }
 
-    if (Math.abs(discount - calculatedDiscount) > 0.01) {
-      setDiscount(calculatedDiscount);
-      localStorage.setItem("strideDiscount", calculatedDiscount.toString());
-    }
+      if (Math.abs(discount - calculatedDiscount) > 0.01) {
+        setDiscount(calculatedDiscount);
+        localStorage.setItem("strideDiscount", calculatedDiscount.toString());
+      }
+    }, 0);
+    return () => clearTimeout(t);
   }, [cartItems, appliedOffer, discount]);
 
   const addToCart = (product) => {
@@ -133,7 +132,6 @@ export function CartProvider({ children }) {
 
       // Determine starting price (handle flash sale if passed, or use product.price)
       const basePrice = product.basePrice || product.price;
-      const initialPrice = product.price;
 
       if (existing) {
         return prev.map((item) =>

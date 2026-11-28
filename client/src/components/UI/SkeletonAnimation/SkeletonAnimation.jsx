@@ -1,4 +1,3 @@
-import React from "react";
 import styles from "./SkeletonAnimation.module.css";
 
 export default function SkeletonAnimation({ count = 1 }) {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useMemo } from "react";
 import { 
   updateProfile, 
   updatePassword, 
@@ -10,6 +10,7 @@ import {
 } from "firebase/auth";
 import { getApiUrl } from "../../../utils/apiConfig";
 import { ALL_AVATARS, DEFAULT_AVATAR } from "../../../utils/avatars";
+import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
 import { auth } from "../../../firebaseConfig";
 import ProfileLoader from "../../UI/ProfileLoader";
 import styles from "./ProfileSettings.module.css";
@@ -21,17 +22,15 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
   const [passwordForm, setPasswordForm] = useState({ currentPass: "", newPass: "" });
   const [isUploading, setIsUploading] = useState(false);
   const [uploadModal, setUploadModal] = useState(false);
-  const [hasPassword, setHasPassword] = useState(true);
-  const [isGoogleConnected, setIsGoogleConnected] = useState(false);
-
-  useEffect(() => {
-    if (user) {
-      const hasPass = user.providerData.some((p) => p.providerId === "password");
-      const isGoogle = user.providerData.some((p) => p.providerId === "google.com");
-      setHasPassword(hasPass);
-      setIsGoogleConnected(isGoogle);
-    }
-  }, [user]);
+  const [linkedGoogleOverride, setLinkedGoogleOverride] = useState(false);
+  const hasPassword = useMemo(
+    () => (user ? user.providerData.some((p) => p.providerId === "password") : true),
+    [user]
+  );
+  const isGoogleConnected = useMemo(
+    () => linkedGoogleOverride || Boolean(user && user.providerData.some((p) => p.providerId === "google.com")),
+    [user, linkedGoogleOverride]
+  );
 
   const handleProfileSubmit = async (e) => {
     e.preventDefault();
@@ -45,7 +44,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
       };
       localStorage.setItem(`stride_profile_${user.uid}`, JSON.stringify(extraData));
       if (window.showToast) window.showToast("Personal Information Saved Successfully!", "success");
-    } catch (err) {
+    } catch {
       if (window.showToast) window.showToast("Error saving profile data.", "error");
     }
   };
@@ -70,7 +69,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
     try {
       await sendPasswordResetEmail(auth, user.email);
       if (window.showToast) window.showToast("Password reset link sent!", "success");
-    } catch (err) {
+    } catch {
       if (window.showToast) window.showToast("Failed to send reset email.", "error");
     }
   };
@@ -79,9 +78,9 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
     const provider = new GoogleAuthProvider();
     try {
       await linkWithPopup(user, provider);
-      setIsGoogleConnected(true);
+      setLinkedGoogleOverride(true);
       if (window.showToast) window.showToast("Successfully linked to Google!", "success");
-    } catch (err) {
+    } catch {
       if (window.showToast) window.showToast("Failed to link Google account.", "error");
     }
   };
@@ -118,7 +117,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
     const formData = new FormData();
     formData.append("file", file);
     formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-    formData.append("folder", "stride/profiles");
+    formData.append("folder", `stride/avatars/${user.uid}`);
 
     try {
       const res = await fetch(CLOUDINARY_URL, { method: "POST", body: formData });
@@ -131,7 +130,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
         localStorage.setItem(`stride_profile_${user.uid}`, JSON.stringify(extraData));
         if (window.showToast) window.showToast("Profile image updated!", "success");
       }
-    } catch (err) { if (window.showToast) window.showToast("Upload failed.", "error"); }
+    } catch { if (window.showToast) window.showToast("Upload failed.", "error"); }
     finally { setIsUploading(false); }
   };
 
@@ -144,7 +143,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
       const extraData = { ...dbUser, avatarUrl: "" };
       localStorage.setItem(`stride_profile_${user.uid}`, JSON.stringify(extraData));
       if (window.showToast) window.showToast("Profile image removed.", "success");
-    } catch (err) { if (window.showToast) window.showToast("Failed to remove image.", "error"); }
+    } catch { if (window.showToast) window.showToast("Failed to remove image.", "error"); }
   };
 
   const handleAvatarSelect = async (avatarUrl) => {
@@ -161,7 +160,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
       );
       if (window.showToast)
         window.showToast("Avatar updated successfully!", "success");
-    } catch (err) {
+    } catch {
       if (window.showToast) window.showToast("Failed to update avatar.", "error");
     } finally {
       setIsUploading(false);
@@ -181,7 +180,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
         <div className={styles.profilePreviewWrapper}>
           <div className={styles.profilePreview}>
             {dbUser.avatarUrl ? (
-              <img src={dbUser.avatarUrl} alt="Avatar" />
+              <img src={optimizeCloudinaryUrl(dbUser.avatarUrl, 300)} alt="Avatar" />
             ) : (
               initials
             )}

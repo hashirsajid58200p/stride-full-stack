@@ -1,13 +1,14 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import styles from "./ProductCards.module.css";
 import { useCurrency } from "../../../context/CurrencyContext";
 import { useOffers } from "../../../context/OfferContext";
 import { createProductSlug } from "../../../utils/slugify";
 import { getAdminTestConfig } from "../../../utils/testConfig";
+import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
 
 export default function ProductCards({ product, index }) {
-  const { currency, rate, symbol } = useCurrency();
+  useCurrency();
   const { getDiscountedPrice, getProductFlashSale } = useOffers();
   const [isWished, setIsWished] = useState(false);
   const imgRef = useRef(null);
@@ -47,8 +48,8 @@ export default function ProductCards({ product, index }) {
   // ==========================================
   // LOGIC 3: Wishlist Sync & Firebase Listeners
   // ==========================================
-  const checkWishlistStatus = () => {
-    let wished = false;
+  const checkWishlistStatus = useCallback(() => {
+    let wished;
     if (window.WishlistEngine) {
       wished = window.WishlistEngine.isSpecificWished(product.id, "Default");
     } else {
@@ -64,11 +65,10 @@ export default function ProductCards({ product, index }) {
       );
     }
     setIsWished(wished);
-  };
+  }, [product.id]);
 
   useEffect(() => {
-    // Initial check
-    checkWishlistStatus();
+    const t = setTimeout(checkWishlistStatus, 0);
 
     // Listener 1: Global Wishlist updates
     window.addEventListener("wishlistUpdated", checkWishlistStatus);
@@ -89,10 +89,11 @@ export default function ProductCards({ product, index }) {
     }
 
     return () => {
+      clearTimeout(t);
       window.removeEventListener("wishlistUpdated", checkWishlistStatus);
       window.removeEventListener("firebaseInitialized", authListener);
     };
-  }, [product.id]);
+  }, [checkWishlistStatus]);
 
   // ==========================================
   // LOGIC 4: Handle Wishlist Click
@@ -218,9 +219,10 @@ export default function ProductCards({ product, index }) {
 
         <img
           ref={imgRef}
-          src={product.main_image_url}
+          src={optimizeCloudinaryUrl(product.main_image_url, 600)}
           alt={product.name}
           loading="lazy"
+          decoding="async"
         />
         <div className={styles["product-overlay"]}></div>
       </div>

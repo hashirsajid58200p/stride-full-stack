@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import styles from "./Header.module.css";
 import { useCart } from "../../../context/CartContext";
 import { auth } from "../../../firebaseConfig";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { applyTheme } from "../../../utils/theme";
+import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
 
 export default function Header() {
   const navigate = useNavigate();
@@ -80,7 +81,9 @@ export default function Header() {
             avatarUrl = localData.avatarUrl;
           if (localData && localData.fullName)
             displayName = localData.fullName;
-        } catch (e) {}
+        } catch {
+          /* ignore invalid profile json */
+        }
         const initials = displayName
           .split(" ")
           .map((n) => n[0])
@@ -92,27 +95,30 @@ export default function Header() {
       }
     };
 
-    // 1. Preload from local storage if role exists (prevents flicker)
-    const role = localStorage.getItem("userRole");
-    setUserRole(role);
-    if (role && role !== "admin") {
-      // Find ANY profile to show something instantly
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith("stride_profile_")) {
-          try {
-            const localProfile = JSON.parse(localStorage.getItem(key));
-            if (localProfile) {
-              const initials = localProfile.fullName
-                ? localProfile.fullName.split(" ").map((n) => n[0]).join("").toUpperCase()
-                : "U";
-              setUserAvatar({ url: localProfile.avatarUrl, initials });
-              break;
+    // Preload from local storage asynchronously to avoid sync setState-in-effect
+    const preloadId = setTimeout(() => {
+      const role = localStorage.getItem("userRole");
+      setUserRole(role);
+      if (role && role !== "admin") {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith("stride_profile_")) {
+            try {
+              const localProfile = JSON.parse(localStorage.getItem(key));
+              if (localProfile) {
+                const initials = localProfile.fullName
+                  ? localProfile.fullName.split(" ").map((n) => n[0]).join("").toUpperCase()
+                  : "U";
+                setUserAvatar({ url: localProfile.avatarUrl, initials });
+                break;
+              }
+            } catch {
+              /* ignore invalid profile json */
             }
-          } catch (e) {}
+          }
         }
       }
-    }
+    }, 0);
 
     // 2. Listen for actual auth state with authoritative token claim check
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -129,13 +135,17 @@ export default function Header() {
           const role = res.claims?.role === "admin" ? "admin" : "client";
           setUserRole(role);
           localStorage.setItem("userRole", role);
-        } catch (e) {
+        } catch {
           setUserRole("client");
         }
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      clearTimeout(preloadId);
+      unsubscribe();
+    };
+
   }, []);
 
   // --- CLICK OUTSIDE DROPDOWNS ---
@@ -548,9 +558,11 @@ export default function Header() {
                     onClick={() => handleSearchModal(false)}
                   >
                     <img
-                      src={result.main_image_url}
+                      src={optimizeCloudinaryUrl(result.main_image_url, 120)}
                       alt={result.name}
                       className={styles["search-result-img"]}
+                      loading="lazy"
+                      decoding="async"
                     />
                     <div className={styles["search-result-info"]}>
                       <span className={styles["search-result-brand"]}>

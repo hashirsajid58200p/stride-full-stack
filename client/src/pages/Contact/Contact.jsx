@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import styles from "./Contact.module.css";
 import { getApiUrl } from "../../utils/apiConfig";
 import SEO from "../../components/SEO/SEO";

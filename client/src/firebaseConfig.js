@@ -2,9 +2,6 @@ import { initializeApp } from "firebase/app";
 import {
   getAuth,
   GoogleAuthProvider,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signInWithPopup,
   onAuthStateChanged,
 } from "firebase/auth";
 import { getDatabase } from "firebase/database";
@@ -24,14 +21,13 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 // Initialize Firebase safely
-let app = null;
 let auth = null;
 let db = null;
 let googleProvider = null;
 
 try {
   if (firebaseConfig.apiKey && firebaseConfig.apiKey !== "undefined") {
-    app = initializeApp(firebaseConfig);
+    const app = initializeApp(firebaseConfig);
     auth = getAuth(app);
     db = getDatabase(app);
     googleProvider = new GoogleAuthProvider();
@@ -47,12 +43,8 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Legacy Bridges (Ensures your ported logic works)
 window.auth = auth;
-window.db = db;
 window.googleProvider = googleProvider;
 window.supabase = supabase;
-window.signInWithEmailAndPassword = signInWithEmailAndPassword;
-window.createUserWithEmailAndPassword = createUserWithEmailAndPassword;
-window.signInWithPopup = signInWithPopup;
 window.onAuthStateChanged = onAuthStateChanged;
 window.stripePublishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
 

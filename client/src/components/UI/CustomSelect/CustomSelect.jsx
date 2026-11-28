@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect } from "react";
 import styles from "./CustomSelect.module.css";
 
 const CustomSelect = ({ id, label, options, value, onChange, placeholder = "Select an option" }) => {

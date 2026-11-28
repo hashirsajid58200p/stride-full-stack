@@ -1,4 +1,3 @@
-import React from 'react';
 
 const TestingLabSection = ({ styles, testConfig, setTestConfig }) => {
   const toggleFlag = (key, checked) => {

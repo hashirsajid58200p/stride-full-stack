@@ -5,137 +5,147 @@
 
 import { getApiUrl } from "./apiConfig";
 
-// Cache values in memory to avoid hitting localStorage in every render
+// Cache values in memory to avoid hitting localStorage on every render
 let cachedCurrency = localStorage.getItem("strideCurrency") || "USD";
 let cachedRate = parseFloat(localStorage.getItem("strideExchangeRate")) || 1;
 let cachedSymbol = localStorage.getItem("strideCurrencySymbol") || "$";
+let cachedCountry = localStorage.getItem("strideDetectedCountry") || "";
 let cachedFormatter = null;
+let detectPromise = null;
 
-// 1. Global Format Function (Optimized & Live Sync)
-window.formatPrice = (amount) => {
-  const currentRate = parseFloat(localStorage.getItem("strideExchangeRate")) || cachedRate || 1;
-  const currentCurrency = localStorage.getItem("strideCurrency") || cachedCurrency || "USD";
-  const currentSymbol = localStorage.getItem("strideCurrencySymbol") || cachedSymbol || "$";
-
-  const num = Number(amount) || 0;
-  const converted = Math.round(num * currentRate);
-  
-  if (currentCurrency === "PKR") {
-    return `Rs ${converted.toLocaleString()}`;
-  }
-  
-  try {
-    const formatter = new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: currentCurrency,
+function getFormatter(currencyCode) {
+  if (!cachedFormatter || cachedFormatter._currencyCode !== currencyCode) {
+    const fmt = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currencyCode,
       minimumFractionDigits: 0,
       maximumFractionDigits: 0,
     });
-    return formatter.format(converted);
-  } catch (e) {
-    return `${currentSymbol}${converted.toLocaleString()}`;
+    fmt._currencyCode = currencyCode;
+    cachedFormatter = fmt;
+  }
+  return cachedFormatter;
+}
+
+// Sync in-memory caches if storage changes across tabs
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === "strideCurrency") {
+      cachedCurrency = e.newValue || "USD";
+      cachedFormatter = null;
+    } else if (e.key === "strideExchangeRate") {
+      cachedRate = parseFloat(e.newValue) || 1;
+    } else if (e.key === "strideCurrencySymbol") {
+      cachedSymbol = e.newValue || "$";
+    } else if (e.key === "strideDetectedCountry") {
+      cachedCountry = e.newValue || "";
+    }
+  });
+}
+
+// 1. Global Format Function (Optimized: zero localStorage reads in hot render path)
+window.formatPrice = (amount) => {
+  const num = Number(amount) || 0;
+  const converted = Math.round(num * cachedRate);
+
+  if (cachedCurrency === "PKR") {
+    return `Rs ${converted.toLocaleString()}`;
+  }
+
+  try {
+    return getFormatter(cachedCurrency).format(converted);
+  } catch {
+    return `${cachedSymbol}${converted.toLocaleString()}`;
   }
 };
 
-// 2. Detection Logic (Mirroring working Vanilla version)
-let isDetecting = false;
+function detectTimezoneFallback() {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  if (tz.includes("Karachi")) return { currency: "PKR", country: "Pakistan" };
+  if (tz.includes("Kolkata") || tz.includes("Calcutta")) return { currency: "INR", country: "India" };
+  if (tz.includes("London")) return { currency: "GBP", country: "United Kingdom" };
+  if (tz.includes("Berlin") || tz.includes("Paris")) return { currency: "EUR", country: "Germany" };
+  if (tz.includes("Dubai")) return { currency: "AED", country: "United Arab Emirates" };
+  if (tz.includes("Toronto") || tz.includes("Vancouver")) return { currency: "CAD", country: "Canada" };
+  if (tz.includes("Sydney") || tz.includes("Melbourne")) return { currency: "AUD", country: "Australia" };
+  return { currency: "USD", country: "" };
+}
+
+export const getDetectedCountry = () => cachedCountry || localStorage.getItem("strideDetectedCountry") || "";
+
+// 2. Detection Logic (Deduplicated single-flight with country caching)
 export const initCurrencyDetection = async () => {
-  if (isDetecting) return;
-  
-  // Don't redetect if we have a fresh rate (less than 1 hour old)
+  if (detectPromise) return detectPromise;
+
   const lastTime = localStorage.getItem("strideCurrencyTime");
-  if (lastTime && (new Date().getTime() - parseInt(lastTime)) < 3600000) {
-    return; 
+  if (lastTime && Date.now() - parseInt(lastTime, 10) < 3600000) {
+    return { currency: cachedCurrency, country: cachedCountry };
   }
 
-  isDetecting = true;
-  const detectCurrency = async () => {
-    try {
-      // Query the server-side detection immediately to avoid browser CORS issues
-      const res = await fetch(getApiUrl("/api/currency/detect-ip"));
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.currency) {
-          return data.currency;
+  detectPromise = (async () => {
+    const detectGeo = async () => {
+      try {
+        const res = await fetch(getApiUrl("/api/currency/detect-ip"));
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && data.currency) {
+            return { currency: data.currency, country: data.country || "" };
+          }
+          const fb = detectTimezoneFallback();
+          return { currency: fb.currency, country: data.country || fb.country };
         }
+      } catch {
+        // Fallback below
       }
-      
-      // Fallback: Timezone-based detection if server is down or returns error
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-      if (tz.includes("Karachi")) return "PKR";
-      if (tz.includes("London")) return "GBP";
-      if (tz.includes("Berlin") || tz.includes("Paris")) return "EUR";
-      
-      return "USD";
-    } catch (e) {
-      // Fallback: Timezone-based detection
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-      if (tz.includes("Karachi")) return "PKR";
-      if (tz.includes("London")) return "GBP";
-      if (tz.includes("Berlin") || tz.includes("Paris")) return "EUR";
-      return "USD";
-    }
-  };
+      return detectTimezoneFallback();
+    };
+    const { currency: detectedCurrency, country: detectedCountry } = await detectGeo();
 
-  try {
-    const detectedCurrency = await detectCurrency();
-    const detectedSymbol = getSymbolFromCurrency(detectedCurrency);
-    
-    // Fetch latest rate for the detected currency
-    const rateRes = await fetch(getApiUrl(`/api/currency?target=${detectedCurrency}`));
-    const rateData = await rateRes.json();
-    
-    if (rateData.rate) {
+    try {
+      const detectedSymbol = getSymbolFromCurrency(detectedCurrency);
+      let nextRate = 1;
+
+      if (detectedCurrency !== "USD") {
+        const rateRes = await fetch(getApiUrl(`/api/currency?target=${encodeURIComponent(detectedCurrency)}`));
+        const rateData = await rateRes.json();
+        if (rateData.rate) nextRate = rateData.rate;
+      }
+
       cachedCurrency = detectedCurrency;
-      cachedRate = rateData.rate;
+      cachedRate = nextRate;
       cachedSymbol = detectedSymbol;
+      cachedCountry = detectedCountry;
       cachedFormatter = null;
 
       localStorage.setItem("strideCurrency", detectedCurrency);
-      localStorage.setItem("strideExchangeRate", rateData.rate);
-      localStorage.setItem("strideCurrencyTime", new Date().getTime().toString());
+      localStorage.setItem("strideExchangeRate", String(nextRate));
+      localStorage.setItem("strideCurrencyTime", String(Date.now()));
       localStorage.setItem("strideCurrencySymbol", detectedSymbol);
-      
-      window.dispatchEvent(new Event("currencyUpdated"));
-    }
-  } catch (err) {
-  } finally {
-    isDetecting = false;
-  }
-};
+      if (detectedCountry) localStorage.setItem("strideDetectedCountry", detectedCountry);
 
-export const changeCurrencyManual = async (newCurrency) => {
-  const detectedSymbol = getSymbolFromCurrency(newCurrency);
-  
-  try {
-    const rateRes = await fetch(getApiUrl(`/api/currency?target=${newCurrency}`));
-    const rateData = await rateRes.json();
-    
-    if (rateData.rate) {
-      cachedCurrency = newCurrency;
-      cachedRate = rateData.rate;
-      cachedSymbol = detectedSymbol;
-      cachedFormatter = null;
-
-      localStorage.setItem("strideCurrency", newCurrency);
-      localStorage.setItem("strideExchangeRate", rateData.rate);
-      localStorage.setItem("strideCurrencySymbol", detectedSymbol);
-      
       window.dispatchEvent(new Event("currencyUpdated"));
+    } catch {
+      // Keep default currency values cleanly
+    } finally {
+      detectPromise = null;
     }
-  } catch (err) {}
+
+    return { currency: detectedCurrency, country: detectedCountry };
+  })();
+
+  return detectPromise;
 };
 
 const getSymbolFromCurrency = (currency) => {
   const symbols = {
-    'USD': '$',
-    'PKR': 'Rs',
-    'GBP': '£',
-    'EUR': '€',
-    'INR': '₹',
-    'AED': 'DH',
-    'CAD': 'C$',
-    'AUD': 'A$'
+    USD: "$",
+    PKR: "Rs",
+    GBP: "£",
+    EUR: "€",
+    INR: "₹",
+    AED: "DH",
+    CAD: "C$",
+    AUD: "A$",
   };
   return symbols[currency] || currency;
 };

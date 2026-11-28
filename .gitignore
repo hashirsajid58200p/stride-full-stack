@@ -5,15 +5,25 @@ server/node_modules/
 
 # Environment variables (Sensitive Data)
 .env
+.env.*
+*.env
+*.env.*
+!.env.example
+!.env.*.example
 server/.env
+client/.env.*
 
 # Firebase/Google Cloud admin keys & SSH Keys (CRITICAL)
 serviceAccountKey.json
 server/serviceAccountKey.json
 *.pem
 *.key
+*.p12
+*.pfx
 .terraform/
 *.tfstate*
+*.tfvars
+!*.tfvars.example
 
 # IDE / Editor folders
 .vscode/

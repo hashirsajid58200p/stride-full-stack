@@ -27,25 +27,30 @@ const getSmartTrackingUpdate = async (req, res) => {
       return res.status(404).json({ error: "Order not found" });
     }
 
-    const requesterEmail = req.user?.email?.toLowerCase();
+    const requesterEmail = req.user?.email_verified ? req.user?.email?.toLowerCase() : null;
     const isAdmin = req.user?.role === "admin";
-    const isOwner = Boolean(
+    const isOwnerByUid = Boolean(orderData.user_id && req.user?.uid && orderData.user_id === req.user.uid);
+    const isOwnerByEmail = Boolean(
       orderData.email && requesterEmail && orderData.email.toLowerCase() === requesterEmail
     );
 
-    if (!isAdmin && !isOwner) {
+    if (!isAdmin && !isOwnerByUid && !isOwnerByEmail) {
       return res.status(403).json({ error: "Access denied. You do not have permission to view this order." });
     }
 
     const orderStatus = orderData.status || "Processing";
 
-    const encodedCity = encodeURIComponent(String(userCity).trim().slice(0, 50));
+    const sanitizedCity = String(userCity)
+      .replace(/[^a-zA-Z0-9\s,.-]/g, "")
+      .trim()
+      .slice(0, 50) || "Local City";
+    const encodedCity = encodeURIComponent(sanitizedCity);
     let weatherDesc = "Clear";
     let temp = "N/A";
 
     try {
       const weatherResponse = await fetch(
-        `http://api.weatherapi.com/v1/current.json?key=${process.env.WEATHER_API_KEY}&q=${encodedCity}`
+        `https://api.weatherapi.com/v1/current.json?key=${process.env.WEATHER_API_KEY}&q=${encodedCity}`
       );
       if (weatherResponse.ok) {
         const weatherData = await weatherResponse.json();
@@ -57,7 +62,7 @@ const getSmartTrackingUpdate = async (req, res) => {
     }
 
     const systemPrompt = "You are the Stride Logistics Officer. Give a realistic, polite, reassuring order status delivery commentary under 45 words.";
-    const userPrompt = `Current weather in ${userCity} is ${weatherDesc} with a temperature of ${temp}°C. Order #${orderData.id.substring(0, 8)} status is ${orderStatus}. Provide a brief delivery update.`;
+    const userPrompt = `Current weather in ${sanitizedCity} is ${weatherDesc} with a temperature of ${temp}°C. Order #${orderData.id.substring(0, 8)} status is ${orderStatus}. Provide a brief delivery update.`;
 
     const groqResponse = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",

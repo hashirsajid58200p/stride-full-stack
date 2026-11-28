@@ -10,11 +10,9 @@ const STATIC_ROUTES = [
   { path: "/products", priority: "0.9", changefreq: "daily" },
   { path: "/about", priority: "0.6", changefreq: "monthly" },
   { path: "/contact", priority: "0.6", changefreq: "monthly" },
-  { path: "/support", priority: "0.6", changefreq: "monthly" },
   { path: "/faq", priority: "0.5", changefreq: "monthly" },
-  { path: "/terms", priority: "0.3", changefreq: "yearly" },
-  { path: "/privacy", priority: "0.3", changefreq: "yearly" },
-  { path: "/track-order", priority: "0.7", changefreq: "always" },
+  { path: "/privacy-policy", priority: "0.3", changefreq: "yearly" },
+  { path: "/returns-exchanges", priority: "0.3", changefreq: "yearly" },
 ];
 
 /**
@@ -37,7 +35,7 @@ exports.getSitemap = async (req, res) => {
     // 2. Fetch products from Supabase
     const { data: products, error } = await supabaseAdmin
       .from("products")
-      .select("id, name, brand, updated_at, created_at")
+      .select("id, name, brand, created_at")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -63,7 +61,7 @@ exports.getSitemap = async (req, res) => {
     if (products && products.length > 0) {
       for (const prod of products) {
         const slug = `${(prod.brand || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${(prod.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${prod.id}`.replace(/^-+|-+$/g, "");
-        const lastmod = (prod.updated_at || prod.created_at || now).split("T")[0];
+        const lastmod = (prod.created_at || now).split("T")[0];
         xml += `  <url>\n`;
         xml += `    <loc>${BASE_URL}/products/${encodeURIComponent(slug)}</loc>\n`;
         xml += `    <lastmod>${lastmod}</lastmod>\n`;

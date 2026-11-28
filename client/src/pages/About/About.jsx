@@ -1,6 +1,3 @@
-import React from "react";
-import Header from "../../components/Layout/Header";
-import Footer from "../../components/Layout/Footer";
 import Newsletter from "../../components/UI/Newsletter";
 import SEO from "../../components/SEO/SEO";
 import styles from "./About.module.css";

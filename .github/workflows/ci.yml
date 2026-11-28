@@ -26,7 +26,7 @@ jobs:
         run: cd client && npm ci
 
       - name: Lint Client Source
-        run: cd client && npm run lint || true
+        run: cd client && npm run lint
 
       - name: Build Production Client
         run: cd client && npm run build

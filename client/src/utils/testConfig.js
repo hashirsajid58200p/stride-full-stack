@@ -1,4 +1,4 @@
-export const DEFAULT_ADMIN_TEST_CONFIG = {
+const DEFAULT_ADMIN_TEST_CONFIG = {
   allowAddToCart: true,
   allowBuyNow: true,
   allowReviews: true,

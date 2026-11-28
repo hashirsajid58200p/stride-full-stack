@@ -1,29 +1,20 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import styles from "./Footer.module.css";
 
 export default function Footer() {
-  const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
+  const [currentYear] = useState(() => new Date().getFullYear());
   const [isHeartFilled, setIsHeartFilled] = useState(false);
-  const [accountRoute, setAccountRoute] = useState(
-    "/user-dashboard?view=profile",
+  const [accountRoute] = useState(() =>
+    localStorage.getItem("userRole") === "admin"
+      ? "/admin-dashboard?view=profile"
+      : "/user-dashboard?view=profile"
   );
 
-  // Dynamic Routing and Global Script Initialization
+  // Global toast fallback initialization
   useEffect(() => {
-    // 0. Dynamic Account Routing
-    if (localStorage.getItem("userRole") === "admin") {
-      setAccountRoute("/admin-dashboard?view=profile");
-    }
-
-    // 1. Dynamic Year Logic (Ensures it stays current)
-    setCurrentYear(new Date().getFullYear());
-
-    // ==========================================
-    // PORTED GLOBAL FUNCTIONS
-    // ==========================================
     if (!window.showToast) {
-      window.showToast = function (message, type = "info") {
+      window.showToast = function (message) {
         const existingToast = document.querySelector(".toast");
         if (existingToast) existingToast.remove();
 

@@ -1,4 +1,3 @@
-import React from 'react';
 import Pagination from '../../../components/UI/Pagination';
 
 const ProductsSection = ({

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import styles from './CustomScrollbar.module.css';
 
 const CustomScrollbar = ({ children, className = "" }) => {

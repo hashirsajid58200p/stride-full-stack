@@ -37,7 +37,7 @@ async function requireAdmin(req, res, next) {
     return next();
   }
 
-  // Fallback: If token claim hasn't refreshed yet, check userRecord or RTDB
+  // Fallback: If token claim hasn't refreshed yet, check Firebase Auth custom claims or verified ADMIN_EMAILS
   try {
     if (admin && admin.apps && admin.apps.length > 0) {
       const userRecord = await admin.auth().getUser(req.user.uid);
@@ -46,21 +46,8 @@ async function requireAdmin(req, res, next) {
         return next();
       }
 
-      // Check RTDB
-      try {
-        const db = admin.database();
-        const snapshot = await db.ref(`users/${req.user.uid}/role`).once("value");
-        if (snapshot.exists() && snapshot.val() === "admin") {
-          await admin.auth().setCustomUserClaims(req.user.uid, { role: "admin" });
-          req.user.role = "admin";
-          return next();
-        }
-      } catch (e) {
-        // ignore RTDB error
-      }
-
-      // Check ADMIN_EMAILS
-      if (process.env.ADMIN_EMAILS && req.user.email) {
+      // Check ADMIN_EMAILS only when the Firebase account email is verified
+      if (process.env.ADMIN_EMAILS && req.user.email && req.user.email_verified === true) {
         const adminList = process.env.ADMIN_EMAILS.split(",").map((e) => e.trim().toLowerCase());
         if (adminList.includes(req.user.email.toLowerCase())) {
           await admin.auth().setCustomUserClaims(req.user.uid, { role: "admin" });

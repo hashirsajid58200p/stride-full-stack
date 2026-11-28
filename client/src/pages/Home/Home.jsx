@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import ProductCards from "../../components/ECommerce/ProductCards";
 import SkeletonAnimation from "../../components/UI/SkeletonAnimation";
 import Newsletter from "../../components/UI/Newsletter";
 import SEO from "../../components/SEO/SEO";
 import { DEFAULT_AVATAR } from "../../utils/avatars";
+import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 import styles from "./Home.module.css";
 
 // Brand Logo Data Arrays
@@ -85,8 +86,17 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState(null);
   const [customerReviews, setCustomerReviews] = useState([]);
-  const [isReviewsLoading, setIsReviewsLoading] = useState(true);
-  const hasFetched = useRef(false); // Ref to prevent double-shuffle in Strict Mode
+  const [isMobileHero, setIsMobileHero] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 768px)").matches : false
+  );
+  const hasFetched = useRef(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 768px)");
+    const onChange = (e) => setIsMobileHero(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []); // Ref to prevent double-shuffle in Strict Mode
 
   const brandRow1Ref = useRef(null);
   const brandRow2Ref = useRef(null);
@@ -108,7 +118,7 @@ export default function Home() {
 
         const { data, error } = await window.supabase
           .from("products")
-          .select(`*, product_sizes ( size ), reviews ( rating )`);
+          .select("id, brand, name, price, tags, main_image_url, created_at, product_sizes ( size ), reviews ( rating )");
 
         if (error) throw error;
 
@@ -206,8 +216,9 @@ export default function Home() {
         if (!window.supabase) return;
         const { data, error } = await window.supabase
           .from("reviews")
-          .select("*, products ( name, brand, tags, price )")
-          .order("created_at", { ascending: false });
+          .select("id, product_id, user_name, user_photo_url, rating, review_text, created_at, products ( name, brand, tags, price )")
+          .order("created_at", { ascending: false })
+          .limit(25);
 
         if (error) throw error;
 
@@ -282,8 +293,6 @@ export default function Home() {
         }
       } catch (err) {
         console.error("Error fetching testimonials:", err);
-      } finally {
-        setIsReviewsLoading(false);
       }
     };
 
@@ -411,21 +420,25 @@ export default function Home() {
       />
       {/* HERO SECTION */}
       <section className={styles.hero}>
-        <video 
-          className={styles["hero-video"]} 
-          autoPlay 
-          muted 
-          loop 
-          playsInline 
-          preload="auto"
-        >
-          <source src="/videos/hero_background.mp4" type="video/mp4" />
-        </video>
-        <img
-          src="/images/backgrounds/hero_background_mobile.jpg"
-          alt="Stride Hero"
-          className={styles["hero-mobile-img"]}
-        />
+        {isMobileHero ? (
+          <img
+            src="/images/backgrounds/hero_background_mobile.jpg"
+            alt="Stride Hero"
+            className={styles["hero-mobile-img"]}
+            fetchPriority="high"
+          />
+        ) : (
+          <video 
+            className={styles["hero-video"]} 
+            autoPlay 
+            muted 
+            loop 
+            playsInline 
+            preload="metadata"
+          >
+            <source src="/videos/hero_background.mp4" type="video/mp4" />
+          </video>
+        )}
 
         <div className="container">
           <div className={styles["hero-content"]}>
@@ -664,10 +677,11 @@ export default function Home() {
                   <div className={styles["avatar-container"]}>
                     {(t.user_photo_url || t.photoUrl) ? (
                       <img
-                        src={t.user_photo_url || t.photoUrl}
+                        src={optimizeCloudinaryUrl(t.user_photo_url || t.photoUrl, 128)}
                         alt={t.user_name || t.name}
                         className={styles["avatar-image"]}
                         loading="lazy"
+                        decoding="async"
                         onError={(e) => {
                           e.currentTarget.onerror = null;
                           e.currentTarget.src = DEFAULT_AVATAR;

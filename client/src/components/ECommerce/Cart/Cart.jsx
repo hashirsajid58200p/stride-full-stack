@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useCart } from "../../../context/CartContext";
 import CustomScrollbar from "../../UI/CustomScrollbar";
+import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
 import styles from "./Cart.module.css";
 
 export default function Cart() {
@@ -31,7 +32,7 @@ export default function Cart() {
       const lastBrand = cartItems[cartItems.length - 1].brand;
       const { data, error } = await window.supabase
         .from("products")
-        .select("*")
+        .select("id, brand, name, price, main_image_url")
         .eq("brand", lastBrand)
         .limit(10);
 
@@ -99,7 +100,7 @@ export default function Cart() {
                     className={styles["cart-item"]}
                   >
                     <div className={styles["cart-item-image"]}>
-                      <img src={item.img} alt={item.name} />
+                      <img src={optimizeCloudinaryUrl(item.img, 200)} alt={item.name} loading="lazy" decoding="async" />
                     </div>
                     <div className={styles["cart-item-details"]}>
                       <p className={styles["item-brand"]}>{item.brand}</p>
@@ -161,7 +162,7 @@ export default function Cart() {
                             key={p.id}
                             className={styles["recommendation-item"]}
                           >
-                            <img src={p.main_image_url} alt={p.name} />
+                            <img src={optimizeCloudinaryUrl(p.main_image_url, 200)} alt={p.name} loading="lazy" decoding="async" />
                             <div className={styles["rec-details"]}>
                               <p className={styles["rec-brand"]}>{p.brand}</p>
                               <p className={styles["rec-title"]}>{p.name}</p>

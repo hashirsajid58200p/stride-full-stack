@@ -17,37 +17,21 @@ exports.verifyToken = async (req, res) => {
 
     // 1. Verify the ID token sent from frontend
     const decodedToken = await admin.auth().verifyIdToken(idToken);
-    const { uid, email } = decodedToken;
-    let role = decodedToken.role || "client";
+    const { uid, email, email_verified } = decodedToken;
+    let role = decodedToken.role === "admin" ? "admin" : "client";
 
-    // 2. Authoritative check: If role is not admin in token, check custom claims & database
+    // 2. Authoritative check: Check Firebase Auth custom claims & verified ADMIN_EMAILS
     if (role !== "admin") {
       try {
         const userRecord = await admin.auth().getUser(uid);
         if (userRecord.customClaims && userRecord.customClaims.role === "admin") {
           role = "admin";
-        } else {
-          // Check Realtime Database for existing admin accounts
-          try {
-            const db = admin.database();
-            const snapshot = await db.ref(`users/${uid}/role`).once("value");
-            if (snapshot.exists() && snapshot.val() === "admin") {
-              role = "admin";
-              await admin.auth().setCustomUserClaims(uid, { role: "admin" });
-              console.log(`[Auth Verify] Auto-minted admin custom claim for UID: ${uid}`);
-            }
-          } catch (rtdbErr) {
-            // RTDB check is optional fallback
-          }
-
-          // Check ADMIN_EMAILS environment variable if configured
-          if (role !== "admin" && process.env.ADMIN_EMAILS && email) {
-            const adminList = process.env.ADMIN_EMAILS.split(",").map((e) => e.trim().toLowerCase());
-            if (adminList.includes(email.toLowerCase())) {
-              role = "admin";
-              await admin.auth().setCustomUserClaims(uid, { role: "admin" });
-              console.log(`[Auth Verify] Auto-minted admin custom claim for email: ${email}`);
-            }
+        } else if (process.env.ADMIN_EMAILS && email && email_verified === true) {
+          const adminList = process.env.ADMIN_EMAILS.split(",").map((e) => e.trim().toLowerCase());
+          if (adminList.includes(email.toLowerCase())) {
+            role = "admin";
+            await admin.auth().setCustomUserClaims(uid, { role: "admin" });
+            console.log(`[Auth Verify] Auto-minted admin custom claim for verified email: ${email}`);
           }
         }
       } catch (checkErr) {

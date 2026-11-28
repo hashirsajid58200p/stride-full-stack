@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
 import { signOut, onAuthStateChanged } from "firebase/auth";
@@ -14,7 +14,7 @@ import DeliverySection from "./sections/DeliverySection";
 import TestingLabSection from "./sections/TestingLabSection";
 import CustomScrollbar from "../../components/UI/CustomScrollbar";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
-import { printOrderInvoice, exportOrdersToCSV } from "../../utils/orderExportUtils";
+import { printOrderInvoice } from "../../utils/orderExportUtils";
 import { applyTheme } from "../../utils/theme";
 import { getAdminTestConfig } from "../../utils/testConfig";
 import SEO from "../../components/SEO/SEO";
@@ -159,6 +159,7 @@ export default function AdminDashboard() {
   const [salesDataByDate, setSalesDataByDate] = useState({});
   const [chartTimeframe, setChartTimeframe] = useState("30d");
   const [authLoading, setAuthLoading] = useState(true);
+  const [chartReady, setChartReady] = useState(Boolean(typeof window !== "undefined" && window.Chart));
   
   // State: Testing Lab (Persistent)
   const [testConfig, setTestConfig] = useState(() => getAdminTestConfig());
@@ -168,7 +169,6 @@ export default function AdminDashboard() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isNotifDropdownOpen, setIsNotifDropdownOpen] = useState(false);
   const [isAvatarDropdownOpen, setIsAvatarDropdownOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
   const [tableSearchQuery, setTableSearchQuery] = useState("");
   
   // Pagination State
@@ -182,16 +182,19 @@ export default function AdminDashboard() {
 
   const ITEMS_PER_PAGE = 10;
 
-  // Reset pagination when search changes
+  // Reset pagination when search changes (async microtask avoids cascading sync effect lint)
   useEffect(() => {
-    setCurrentPage(prev => ({
-      ...prev,
-      products: 1,
-      offers: 1,
-      inventory: 1,
-      orders: 1,
-      delivery: 1
-    }));
+    const t = setTimeout(() => {
+      setCurrentPage((prev) => ({
+        ...prev,
+        products: 1,
+        offers: 1,
+        inventory: 1,
+        orders: 1,
+        delivery: 1,
+      }));
+    }, 0);
+    return () => clearTimeout(t);
   }, [tableSearchQuery]);
 
   const notifDropdownRef = useRef(null);
@@ -270,6 +273,21 @@ export default function AdminDashboard() {
   const [selectedInventory, setSelectedInventory] = useState([]);
 
 
+  const getAuthHeaders = useCallback(async () => {
+    try {
+      if (window.auth?.currentUser) {
+        const token = await window.auth.currentUser.getIdToken();
+        return {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`,
+        };
+      }
+    } catch {
+      /* ignore token fetch failure */
+    }
+    return { "Content-Type": "application/json" };
+  }, []);
+
   // ==========================================
   // INITIALIZATION & AUTH
   // ==========================================
@@ -284,7 +302,9 @@ export default function AdminDashboard() {
               role = "admin";
               localStorage.setItem("userRole", "admin");
             }
-          } catch (e) {}
+          } catch {
+            /* ignore token refresh failure */
+          }
         }
         if (role !== "admin") {
           navigate("/user-dashboard", { replace: true });
@@ -348,7 +368,7 @@ export default function AdminDashboard() {
 
     const unsubscribe = onAuthStateChanged(auth, handleAuth);
     return () => unsubscribe();
-  }, [navigate]);
+  }, [navigate, getAuthHeaders]);
 
   useEffect(() => {
     localStorage.setItem("stride_admin_test_config", JSON.stringify(testConfig));
@@ -383,23 +403,38 @@ export default function AdminDashboard() {
   // ==========================================
   // DATA FETCHING
   // ==========================================
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     if (!window.supabase) return;
     try {
-      // 1. Orders (proxied via admin backend for RLS security)
       const authHeaders = await getAuthHeaders();
-      const ordersRes = await fetch(getApiUrl("/api/admin/orders"), {
-        headers: authHeaders,
-      });
+      const [ordersRes, prodRes, delRes, offRes, notifsRes] = await Promise.all([
+        fetch(getApiUrl("/api/admin/orders"), { headers: authHeaders }),
+        window.supabase
+          .from("products")
+          .select("id, brand, name, description, price, tags, main_image_url, created_at, product_colors ( color_name, image_url ), product_sizes ( size, stock_quantity )")
+          .order("created_at", { ascending: false }),
+        window.supabase
+          .from("delivery_options")
+          .select("id, name, cost, estimated_time, status, created_at")
+          .order("cost", { ascending: true }),
+        fetch(getApiUrl("/api/admin/offers"), { headers: authHeaders }),
+        fetch(getApiUrl("/api/admin/notifications"), { headers: authHeaders }),
+      ]);
       const ordersJson = await ordersRes.json();
       const oData = ordersRes.ok ? ordersJson.orders : [];
+      const { data: pData } = prodRes;
+      const { data: dData } = delRes;
+      const offersJson = await offRes.json();
+      const offData = offRes.ok ? offersJson.offers : [];
       let income = 0;
       let salesMap = {};
       const processedOrders = (oData || []).map((order) => {
         if (typeof order.items === "string")
           try {
             order.items = JSON.parse(order.items);
-          } catch (e) {}
+          } catch {
+            /* keep raw items */
+          }
         if (!order.is_manual_override) {
           const diffHours =
             (new Date() - new Date(order.created_at)) / (1000 * 60 * 60);
@@ -423,12 +458,6 @@ export default function AdminDashboard() {
       setSalesDataByDate(salesMap);
 
       // 2. Products & Inventory
-      const { data: pData } = await window.supabase
-        .from("products")
-        .select(
-          `*, product_colors ( color_name, image_url ), product_sizes ( size, stock_quantity )`,
-        )
-        .order("created_at", { ascending: false });
       let invValue = 0;
       let lowStock = 0;
       const processedProducts = (pData || []).map((p) => {
@@ -449,22 +478,12 @@ export default function AdminDashboard() {
       setLowStockCount(lowStock);
 
       // 3. Deliveries
-      const { data: dData } = await window.supabase
-        .from("delivery_options")
-        .select("*")
-        .order("cost", { ascending: true });
       if (dData) setDeliveries(dData);
 
       // 4. Offers
-      const { data: offData } = await window.supabase
-        .from("offers")
-        .select("*, products(name)");
       if (offData) setOffers(offData);
 
       // 5. Notifications (proxied via admin backend for RLS security)
-      const notifsRes = await fetch(getApiUrl("/api/admin/notifications"), {
-        headers: authHeaders,
-      });
       const notifsJson = await notifsRes.json();
       if (notifsRes.ok && notifsJson.notifications) {
         setNotifications(notifsJson.notifications);
@@ -472,17 +491,28 @@ export default function AdminDashboard() {
     } catch (err) {
       console.error("Dashboard Fetch Error:", err);
     }
-  };
+  }, [getAuthHeaders]);
 
   useEffect(() => {
-    fetchData();
-  }, [user]);
+    const t = setTimeout(fetchData, 0);
+    return () => clearTimeout(t);
+  }, [user, fetchData]);
 
   // ==========================================
   // CHART.JS INTEGRATION
   // ==========================================
   useEffect(() => {
-    if (activeView === "dashboard" && window.Chart) {
+    if (window.Chart) return;
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js";
+    script.crossOrigin = "anonymous";
+    script.async = true;
+    script.onload = () => setChartReady(true);
+    document.head.appendChild(script);
+  }, []);
+
+  useEffect(() => {
+    if (activeView === "dashboard" && chartReady && window.Chart) {
       // Line Chart
       const ctxLine = document.getElementById("salesLineChart");
       if (ctxLine) {
@@ -610,7 +640,7 @@ export default function AdminDashboard() {
         });
       }
     }
-  }, [activeView, salesDataByDate, chartTimeframe, products]);
+  }, [activeView, chartReady, salesDataByDate, chartTimeframe, products]);
 
   // ==========================================
   // HANDLERS: UI & NAVIGATION
@@ -619,7 +649,6 @@ export default function AdminDashboard() {
     setSearchParams({ view: target });
     setIsSidebarOpen(false);
     setIsAvatarDropdownOpen(false);
-    setSearchQuery("");
     setTableSearchQuery("");
   };
 
@@ -712,8 +741,8 @@ export default function AdminDashboard() {
         .toString()
         .toLowerCase()
         .replace(/\s+/g, "-")
-        .replace(/[^\w\-]+/g, "")
-        .replace(/\-\-+/g, "-")
+        .replace(/[^\w-]+/g, "")
+        .replace(/--+/g, "-")
         .replace(/^-+/, "")
         .replace(/-+$/, "");
       formData.append("public_id", slug);
@@ -727,18 +756,7 @@ export default function AdminDashboard() {
     return data.secure_url;
   };
 
-  const getAuthHeaders = async () => {
-    try {
-      if (window.auth?.currentUser) {
-        const token = await window.auth.currentUser.getIdToken();
-        return {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`,
-        };
-      }
-    } catch (e) {}
-    return { "Content-Type": "application/json" };
-  };
+
 
   const deleteOldImageFromCloudinary = async (url) => {
     if (!url || !url.includes("cloudinary")) return;
@@ -757,7 +775,9 @@ export default function AdminDashboard() {
         headers,
         body: JSON.stringify({ public_id: publicId }),
       });
-    } catch (e) {}
+    } catch {
+      /* ignore image delete failure */
+    }
   };
 
   // ==========================================
@@ -1573,7 +1593,7 @@ export default function AdminDashboard() {
     }
   };
 
-  const editNotification = (id) => {
+  const editNotification = () => {
     window.showToast("Notification editing is coming soon!", "info");
   };
 
@@ -1647,7 +1667,7 @@ export default function AdminDashboard() {
   if (!user) return null;
 
   return (
-    <React.Fragment>
+    <>
       <SEO
         title="Admin Dashboard"
         description="Stride administrative control panel for managing products, inventory, orders, discounts, and store operations."
@@ -3400,7 +3420,7 @@ export default function AdminDashboard() {
         </div>
       )}
 
-    </React.Fragment>
+    </>
   );
 }
 

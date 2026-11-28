@@ -1,10 +1,11 @@
 import { auth } from "../../firebaseConfig";
 import { onAuthStateChanged } from "firebase/auth";
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useCart } from "../../context/CartContext";
 import { useCurrency } from "../../context/CurrencyContext";
 import { getApiUrl } from "../../utils/apiConfig";
+import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 import SEO from "../../components/SEO/SEO";
 import styles from "./OrderConfirmation.module.css";
 
@@ -83,29 +84,40 @@ export default function OrderConfirmation() {
   }));
 
   useEffect(() => {
-    // Immediately clear active shopping cart on confirmation
-    setCartItems([]);
-    setDiscount(0);
-    localStorage.removeItem("strideCart");
-    localStorage.removeItem("strideDiscount");
-    localStorage.removeItem("strideAppliedOffer");
-    localStorage.removeItem("strideGuestInfo");
-
-    if (!sessionId) {
-      setOrderState((prev) => ({ ...prev, loading: false }));
-      return;
-    }
-
     let isMounted = true;
     let pollCount = 0;
     const maxPolls = 8;
+
+    const initClearTimer = setTimeout(() => {
+      if (!isMounted) return;
+      setCartItems([]);
+      setDiscount(0);
+      localStorage.removeItem("strideCart");
+      localStorage.removeItem("strideDiscount");
+      localStorage.removeItem("strideAppliedOffer");
+      localStorage.removeItem("strideGuestInfo");
+      if (!sessionId) {
+        setOrderState((prev) => ({ ...prev, loading: false }));
+      }
+    }, 0);
+
+    if (!sessionId) {
+      return () => {
+        isMounted = false;
+        clearTimeout(initClearTimer);
+      };
+    }
 
     const fetchServerOrder = async () => {
       try {
         const statusEndpoint = orderId
           ? `/api/payments/session/${sessionId}?order_id=${encodeURIComponent(orderId)}`
           : `/api/payments/session/${sessionId}`;
-        const response = await fetch(getApiUrl(statusEndpoint));
+        const idToken = auth?.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+        const response = await fetch(
+          getApiUrl(statusEndpoint),
+          idToken ? { headers: { Authorization: `Bearer ${idToken}` } } : undefined
+        );
         const data = await response.json();
 
         if (response.ok && data.paid && data.order) {
@@ -120,10 +132,22 @@ export default function OrderConfirmation() {
               0
             );
 
+            const isMaskedEmail = typeof dbOrder.email === "string" && dbOrder.email.includes("***");
+            const resolvedName =
+              (!isMaskedEmail && dbOrder.full_name) ||
+              cachedData?.customerName ||
+              dbOrder.full_name ||
+              "Customer";
+            const resolvedEmail =
+              (!isMaskedEmail && dbOrder.email) ||
+              cachedData?.customerEmail ||
+              dbOrder.email ||
+              "customer@stride.com";
+
             setOrderState({
               id: dbOrder.id ? "ORD-" + String(dbOrder.id).substring(0, 8).toUpperCase() : shortId,
-              name: dbOrder.full_name || cachedData?.customerName || "Customer",
-              email: dbOrder.email || cachedData?.customerEmail || "customer@stride.com",
+              name: resolvedName,
+              email: resolvedEmail,
               items: rawItems,
               subtotal: subtotal || Number(dbOrder.total_amount) || Number(cachedData?.subtotal) || 0,
               discount: Math.max(0, subtotal - Number(dbOrder.total_amount || cachedData?.total || 0)),
@@ -175,7 +199,9 @@ export default function OrderConfirmation() {
 
     return () => {
       isMounted = false;
+      clearTimeout(initClearTimer);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, setCartItems, setDiscount]);
 
   return (
@@ -286,7 +312,7 @@ export default function OrderConfirmation() {
                       <div key={idx} className={styles["purchased-item"]}>
                         <div className={styles["item-details"]}>
                           <div className={styles["item-img-wrapper"]}>
-                            <img src={item.img || "/images/placeholders/shoe_placeholder.png"} alt={item.name} />
+                            <img src={optimizeCloudinaryUrl(item.img, 240) || "/images/logos/stride_logo_dark.png"} alt={item.name} loading="lazy" decoding="async" />
                             <span className={styles["item-badge"]}>
                               {item.quantity || 1}
                             </span>

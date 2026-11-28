@@ -37,12 +37,72 @@ function extractCloudinaryPublicId(url) {
   }
 }
 
+const ALLOWED_PRODUCT_FIELDS = [
+  "brand",
+  "name",
+  "description",
+  "price",
+  "tags",
+  "main_image_url",
+];
+
+const ALLOWED_OFFER_FIELDS = [
+  "type",
+  "target_product_id",
+  "code",
+  "discount_percentage",
+  "usage_limit",
+  "valid_until",
+  "status",
+];
+
+function pickFields(source, allowedKeys) {
+  const result = {};
+  if (!source || typeof source !== "object") return result;
+  for (const key of allowedKeys) {
+    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
+      result[key] = source[key];
+    }
+  }
+  return result;
+}
+
+function isSafeImageInput(url) {
+  if (!url || typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "::1" ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ensure an image is stored in Cloudinary. If it's an external URL (e.g. AI preview), upload it.
  */
 async function ensureCloudinaryImage(imageUrl, fallbackSlug = "product") {
   if (!imageUrl || typeof imageUrl !== "string") return imageUrl;
   if (imageUrl.includes("res.cloudinary.com")) return imageUrl;
+  if (!isSafeImageInput(imageUrl)) {
+    throw new Error("Invalid or unsafe image URL supplied");
+  }
 
   try {
     const sanitizedSlug = (fallbackSlug || "product")
@@ -60,7 +120,7 @@ async function ensureCloudinaryImage(imageUrl, fallbackSlug = "product") {
     });
     return uploadResult.secure_url;
   } catch (err) {
-    console.error(`[Admin Save Product] Cloudinary upload failed for ${imageUrl}:`, err.message);
+    console.error(`[Admin Save Product] Cloudinary upload failed:`, err.message);
     return imageUrl;
   }
 }
@@ -74,9 +134,14 @@ exports.createProduct = async (req, res) => {
       return res.status(400).json({ error: "Missing required product fields" });
     }
 
-    // 1. Prepare and insert product
-    const productInsertData = { ...product };
-    const baseSlug = `${product.brand}-${product.name}`;
+    // 1. Prepare and insert allowlisted product fields
+    const productInsertData = pickFields(product, ALLOWED_PRODUCT_FIELDS);
+    const parsedPrice = Number(productInsertData.price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      return res.status(400).json({ error: "Product price must be a non-negative number" });
+    }
+    productInsertData.price = parsedPrice;
+    const baseSlug = `${productInsertData.brand}-${productInsertData.name}`;
     if (productInsertData.main_image_url) {
       productInsertData.main_image_url = await ensureCloudinaryImage(
         productInsertData.main_image_url,
@@ -122,7 +187,7 @@ exports.createProduct = async (req, res) => {
         });
       }
       const { error: colorErr } = await supabaseAdmin.from("product_colors").insert(colorInserts);
-      if (colorErr) console.error("[Admin Create Product] Color insert error:", colorErr);
+      if (colorErr) throw colorErr;
     }
 
     // 3. Insert sizes
@@ -130,10 +195,10 @@ exports.createProduct = async (req, res) => {
       const sizeInserts = sizes.map((s) => ({
         product_id: productId,
         size: s.size,
-        stock_quantity: parseInt(s.stock_quantity, 10) || 0,
+        stock_quantity: Math.max(0, parseInt(s.stock_quantity, 10) || 0),
       }));
       const { error: sizeErr } = await supabaseAdmin.from("product_sizes").insert(sizeInserts);
-      if (sizeErr) console.error("[Admin Create Product] Size insert error:", sizeErr);
+      if (sizeErr) throw sizeErr;
     }
 
     // 4. Create notification if provided
@@ -150,8 +215,11 @@ exports.createProduct = async (req, res) => {
       ]);
     }
 
-    // Clear semantic cache
-    await redisService.delPattern("search:semantic:*");
+    // Clear semantic & sitemap caches
+    await Promise.all([
+      redisService.delPattern("search:semantic:*"),
+      redisService.del("cache:sitemap:xml"),
+    ]);
 
     return res.status(201).json({ success: true, product: newProd });
   } catch (error) {
@@ -166,8 +234,15 @@ exports.updateProduct = async (req, res) => {
 
     if (!id) return res.status(400).json({ error: "Product ID is required" });
 
-    // 1. Update product details
-    const productUpdateData = { ...product };
+    // 1. Update allowlisted product details
+    const productUpdateData = pickFields(product, ALLOWED_PRODUCT_FIELDS);
+    if (productUpdateData.price !== undefined) {
+      const parsedPrice = Number(productUpdateData.price);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        return res.status(400).json({ error: "Product price must be a non-negative number" });
+      }
+      productUpdateData.price = parsedPrice;
+    }
     const baseSlug = `${productUpdateData.brand || "product"}-${productUpdateData.name || id}`;
     if (productUpdateData.main_image_url) {
       productUpdateData.main_image_url = await ensureCloudinaryImage(
@@ -193,40 +268,47 @@ exports.updateProduct = async (req, res) => {
 
     if (prodErr) throw prodErr;
 
-    // 2. Sync colors (delete existing and re-insert if provided)
+    // 2. Sync colors (prepare new rows first before replacing existing rows)
     if (Array.isArray(colors)) {
-      await supabaseAdmin.from("product_colors").delete().eq("product_id", id);
-      if (colors.length > 0) {
-        const colorInserts = [];
-        for (const c of colors) {
-          const colorImageUrl = await ensureCloudinaryImage(
-            c.image_url,
-            `${baseSlug}-${c.color_name || "color"}`
-          );
-          colorInserts.push({
-            product_id: id,
-            color_name: c.color_name,
-            image_url: colorImageUrl || "",
-          });
-        }
-        await supabaseAdmin.from("product_colors").insert(colorInserts);
+      const colorInserts = [];
+      for (const c of colors) {
+        const colorImageUrl = await ensureCloudinaryImage(
+          c.image_url,
+          `${baseSlug}-${c.color_name || "color"}`
+        );
+        colorInserts.push({
+          product_id: id,
+          color_name: c.color_name,
+          image_url: colorImageUrl || "",
+        });
+      }
+      const { error: delColorErr } = await supabaseAdmin.from("product_colors").delete().eq("product_id", id);
+      if (delColorErr) throw delColorErr;
+      if (colorInserts.length > 0) {
+        const { error: insColorErr } = await supabaseAdmin.from("product_colors").insert(colorInserts);
+        if (insColorErr) throw insColorErr;
       }
     }
 
     // 3. Sync sizes (delete existing and re-insert if provided)
     if (Array.isArray(sizes)) {
-      await supabaseAdmin.from("product_sizes").delete().eq("product_id", id);
-      if (sizes.length > 0) {
-        const sizeInserts = sizes.map((s) => ({
-          product_id: id,
-          size: s.size,
-          stock_quantity: parseInt(s.stock_quantity, 10) || 0,
-        }));
-        await supabaseAdmin.from("product_sizes").insert(sizeInserts);
+      const sizeInserts = sizes.map((s) => ({
+        product_id: id,
+        size: s.size,
+        stock_quantity: Math.max(0, parseInt(s.stock_quantity, 10) || 0),
+      }));
+      const { error: delSizeErr } = await supabaseAdmin.from("product_sizes").delete().eq("product_id", id);
+      if (delSizeErr) throw delSizeErr;
+      if (sizeInserts.length > 0) {
+        const { error: insSizeErr } = await supabaseAdmin.from("product_sizes").insert(sizeInserts);
+        if (insSizeErr) throw insSizeErr;
       }
     }
 
-    await redisService.delPattern("search:semantic:*");
+    await Promise.all([
+      redisService.delPattern("search:semantic:*"),
+      redisService.del("cache:sitemap:xml"),
+    ]);
 
     return res.status(200).json({ success: true, product: updatedProd });
   } catch (error) {
@@ -278,14 +360,22 @@ exports.deleteProduct = async (req, res) => {
     }
 
     // Step 3: Delete database records across all related tables
-    await supabaseAdmin.from("product_sizes").delete().eq("product_id", id);
-    await supabaseAdmin.from("product_colors").delete().eq("product_id", id);
-    await supabaseAdmin.from("platform_notifications").delete().eq("related_id", id);
+    const childDeletes = await Promise.all([
+      supabaseAdmin.from("reviews").delete().eq("product_id", id),
+      supabaseAdmin.from("offers").delete().eq("target_product_id", id),
+      supabaseAdmin.from("product_sizes").delete().eq("product_id", id),
+      supabaseAdmin.from("product_colors").delete().eq("product_id", id),
+      supabaseAdmin.from("platform_notifications").delete().eq("related_id", id),
+    ]);
+    for (const resChild of childDeletes) {
+      if (resChild.error) throw resChild.error;
+    }
 
     const { error } = await supabaseAdmin.from("products").delete().eq("id", id);
     if (error) throw error;
 
     await redisService.delPattern("search:semantic:*");
+    await redisService.del("cache:sitemap:xml");
 
     return res.status(200).json({
       success: true,
@@ -301,8 +391,12 @@ exports.uploadImageUrl = async (req, res) => {
   try {
     const { url, folder, customName } = req.body;
     if (!url) return res.status(400).json({ error: "Image URL is required" });
+    if (!isSafeImageInput(url)) {
+      return res.status(400).json({ error: "Only HTTPS image URLs or data:image payloads are allowed" });
+    }
 
-    const targetFolder = folder || "stride/products";
+    const allowedFolders = ["stride/products", "stride/avatars", "stride/profiles"];
+    const targetFolder = allowedFolders.includes(folder) ? folder : "stride/products";
     let publicId;
     if (customName) {
       const sanitized = customName
@@ -341,16 +435,32 @@ exports.bulkUpdateStock = async (req, res) => {
       return res.status(400).json({ error: "Stock updates array is required" });
     }
 
-    // Execute updates
+    const validOps = [];
     for (const update of updates) {
-      const { product_id, size, stock_quantity } = update;
-      if (product_id && size !== undefined && stock_quantity !== undefined) {
-        await supabaseAdmin
-          .from("product_sizes")
-          .update({ stock_quantity: parseInt(stock_quantity, 10) })
-          .eq("product_id", product_id)
-          .eq("size", size);
+      const { product_id, size, stock_quantity } = update || {};
+      const parsedQty = Number(stock_quantity);
+      if (
+        !product_id ||
+        size === undefined ||
+        !Number.isInteger(parsedQty) ||
+        parsedQty < 0
+      ) {
+        return res.status(400).json({
+          error: "Each stock update requires product_id, size, and non-negative integer stock_quantity",
+        });
       }
+      validOps.push(
+        supabaseAdmin
+          .from("product_sizes")
+          .update({ stock_quantity: parsedQty })
+          .eq("product_id", product_id)
+          .eq("size", size)
+      );
+    }
+
+    const results = await Promise.all(validOps);
+    for (const r of results) {
+      if (r.error) throw r.error;
     }
 
     return res.status(200).json({ success: true, message: "Bulk stock updated successfully" });
@@ -363,6 +473,21 @@ exports.bulkUpdateStock = async (req, res) => {
 // OFFERS & COUPONS MUTATIONS
 // ==========================================
 
+exports.getOffers = async (req, res) => {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("offers")
+      .select("*, products(name)")
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    return res.status(200).json({ success: true, offers: data || [] });
+  } catch (error) {
+    return sendError(res, 500, "Failed to fetch offers", error);
+  }
+};
+
 exports.createOffer = async (req, res) => {
   try {
     const { offer, notification } = req.body;
@@ -370,7 +495,7 @@ exports.createOffer = async (req, res) => {
       return res.status(400).json({ error: "Offer details are required" });
     }
 
-    const { title: _unusedTitle, ...cleanOffer } = offer;
+    const cleanOffer = pickFields(offer, ALLOWED_OFFER_FIELDS);
 
     const { data: newOffer, error: offerErr } = await supabaseAdmin
       .from("offers")
@@ -380,8 +505,10 @@ exports.createOffer = async (req, res) => {
 
     if (offerErr) throw offerErr;
 
+    await redisService.del("offers:flash_sales:active");
+
     if (notification && newOffer) {
-      await supabaseAdmin.from("platform_notifications").insert([
+      const { error: notifErr } = await supabaseAdmin.from("platform_notifications").insert([
         {
           title: notification.title || "Special Deal Available!",
           message:
@@ -393,6 +520,7 @@ exports.createOffer = async (req, res) => {
           created_at: new Date().toISOString(),
         },
       ]);
+      if (notifErr) console.warn("[Admin Create Offer] Notification warning:", notifErr.message);
     }
 
     return res.status(201).json({ success: true, offer: newOffer });
@@ -410,6 +538,8 @@ exports.deleteOffer = async (req, res) => {
     const { error } = await supabaseAdmin.from("offers").delete().eq("id", id);
 
     if (error) throw error;
+
+    await redisService.del("offers:flash_sales:active");
 
     return res.status(200).json({ success: true, message: "Offer deleted successfully" });
   } catch (error) {
@@ -442,33 +572,6 @@ exports.updateOrderStatus = async (req, res) => {
     return res.status(200).json({ success: true, order: data });
   } catch (error) {
     return sendError(res, 500, "Failed to update order status", error);
-  }
-};
-
-exports.updateOrderTracking = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { shipping_carrier, tracking_number, status } = req.body;
-
-    if (!id) return res.status(400).json({ error: "Order ID is required" });
-
-    const updatePayload = {};
-    if (shipping_carrier !== undefined) updatePayload.shipping_carrier = shipping_carrier;
-    if (tracking_number !== undefined) updatePayload.tracking_number = tracking_number;
-    if (status !== undefined) updatePayload.status = status;
-
-    const { data, error } = await supabaseAdmin
-      .from("orders")
-      .update(updatePayload)
-      .eq("id", id)
-      .select()
-      .single();
-
-    if (error) throw error;
-
-    return res.status(200).json({ success: true, order: data });
-  } catch (error) {
-    return sendError(res, 500, "Failed to update order tracking", error);
   }
 };
 
@@ -553,24 +656,6 @@ exports.updateDeliveryOption = async (req, res) => {
     return res.status(200).json({ success: true, deliveryOption: data });
   } catch (error) {
     return sendError(res, 500, "Failed to update delivery option", error);
-  }
-};
-
-exports.markNotificationRead = async (req, res) => {
-  try {
-    const { id } = req.params;
-    if (!id) return res.status(400).json({ error: "Notification ID is required" });
-
-    const { error } = await supabaseAdmin
-      .from("platform_notifications")
-      .update({ is_read: true })
-      .eq("id", id);
-
-    if (error) throw error;
-
-    return res.status(200).json({ success: true, message: "Notification marked as read" });
-  } catch (error) {
-    return sendError(res, 500, "Failed to update notification", error);
   }
 };
 

@@ -29,8 +29,11 @@ export const exportOrdersToCSV = (orders) => {
 
   const escapeCSV = (str) => {
     if (str === null || str === undefined) return '""';
-    const stringVal = String(str).replace(/"/g, '""');
-    return `"${stringVal}"`;
+    let safeStr = String(str);
+    if (/^[=+\-@\t\r]/.test(safeStr)) {
+      safeStr = `'${safeStr}`;
+    }
+    return `"${safeStr.replace(/"/g, '""')}"`;
   };
 
   const rows = orders.map((order) => {
@@ -86,6 +89,15 @@ export const exportOrdersToCSV = (orders) => {
   URL.revokeObjectURL(url);
 };
 
+const escapeHtml = (val) => {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+};
+
 /**
  * Opens a beautifully formatted printable invoice / packing slip for a single order
  * @param {Object} order - Order details object
@@ -111,12 +123,22 @@ export const printOrderInvoice = (order) => {
     return;
   }
 
+  const safeShortId = escapeHtml(order.id ? String(order.id).substring(0, 8).toUpperCase() : "N/A");
+  const safeTitleId = escapeHtml(order.id ? String(order.id).substring(0, 8).toUpperCase() : "INV");
+  const safeCustomerName = escapeHtml(order.full_name || order.user_name || "Customer");
+  const safeEmail = escapeHtml(order.email || order.user_email || "");
+  const safeAddress = escapeHtml(order.shipping_address || order.address || "Address Provided at Checkout");
+  const safeCityStateZip = `${order.city ? `${escapeHtml(order.city)}, ` : ""}${escapeHtml(order.state || "")} ${escapeHtml(order.postal_code || "")}`.trim();
+  const safePhone = order.phone ? `<p>Phone: ${escapeHtml(order.phone)}</p>` : "";
+  const safePaymentMethod = escapeHtml(order.payment_method || "Credit Card (Stripe)");
+  const safeStatus = escapeHtml(order.status || "Processing");
+
   const invoiceHTML = `
     <!DOCTYPE html>
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Stride Invoice #${order.id ? order.id.substring(0, 8).toUpperCase() : "INV"}</title>
+      <title>Stride Invoice #${safeTitleId}</title>
       <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
       <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -286,25 +308,25 @@ export const printOrderInvoice = (order) => {
           <div class="brand-logo">STRIDE<span>.</span></div>
           <div class="invoice-title">
             <h1>Official Invoice</h1>
-            <p>Order ID: #${order.id ? order.id.substring(0, 8).toUpperCase() : "N/A"}</p>
-            <p>Date: ${formattedDate}</p>
+            <p>Order ID: #${safeShortId}</p>
+            <p>Date: ${escapeHtml(formattedDate)}</p>
           </div>
         </div>
 
         <div class="info-grid">
           <div class="info-box">
             <h3>Billed & Shipped To</h3>
-            <p><strong>${order.full_name || order.user_name || "Customer"}</strong></p>
-            <p>${order.email || order.user_email || ""}</p>
-            <p>${order.shipping_address || order.address || "Address Provided at Checkout"}</p>
-            <p>${order.city ? order.city + ", " : ""}${order.state || ""} ${order.postal_code || ""}</p>
-            ${order.phone ? `<p>Phone: ${order.phone}</p>` : ""}
+            <p><strong>${safeCustomerName}</strong></p>
+            <p>${safeEmail}</p>
+            <p>${safeAddress}</p>
+            <p>${safeCityStateZip}</p>
+            ${safePhone}
           </div>
           <div class="info-box">
             <h3>Order & Payment Details</h3>
-            <p>Payment: <strong>${order.payment_method || "Credit Card (Stripe)"}</strong></p>
+            <p>Payment: <strong>${safePaymentMethod}</strong></p>
             <p>Fulfillment: <strong>Standard Express Delivery</strong></p>
-            <div>Status: <span class="status-badge">${order.status || "Completed"}</span></div>
+            <div>Status: <span class="status-badge">${safeStatus}</span></div>
           </div>
         </div>
 
@@ -322,13 +344,13 @@ export const printOrderInvoice = (order) => {
             ${items.length > 0 ? items.map(item => `
               <tr>
                 <td>
-                  <div class="item-name">${item.name}</div>
-                  <div class="item-sub">Color: ${item.color || "Standard"}</div>
+                  <div class="item-name">${escapeHtml(item.name)}</div>
+                  <div class="item-sub">Color: ${escapeHtml(item.color || "Standard")}</div>
                 </td>
-                <td style="text-align: center;">${item.size || "N/A"}</td>
-                <td style="text-align: center;">${item.quantity || 1}</td>
+                <td style="text-align: center;">${escapeHtml(item.size || "N/A")}</td>
+                <td style="text-align: center;">${Number(item.quantity || 1)}</td>
                 <td style="text-align: right;">$${Number(item.price || 0).toFixed(2)}</td>
-                <td style="text-align: right;"><strong>$${(Number(item.price || 0) * (item.quantity || 1)).toFixed(2)}</strong></td>
+                <td style="text-align: right;"><strong>$${(Number(item.price || 0) * (Number(item.quantity) || 1)).toFixed(2)}</strong></td>
               </tr>
             `).join("") : `
               <tr>

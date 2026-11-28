@@ -1,19 +1,17 @@
-import React, { useState, useEffect, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useMemo, useState, useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
+import { getDetectedCountry, initCurrencyDetection } from "../../utils/currencyHelper";
 import { useCart } from "../../context/CartContext";
 import Coupon from "../../components/ECommerce/Coupon";
 import SEO from "../../components/SEO/SEO";
 import styles from "./Checkout.module.css";
-import { useCurrency } from "../../context/CurrencyContext";
 import { auth } from "../../firebaseConfig";
 import { onAuthStateChanged } from "firebase/auth";
 import { countriesData } from "../../utils/countriesData";
 import { getAdminTestConfig } from "../../utils/testConfig";
 
 export default function Checkout() {
-  const navigate = useNavigate();
-  const { currency, rate, symbol } = useCurrency();
   const { cartItems, discount, setDiscount } = useCart();
 
   // Step Navigation
@@ -60,17 +58,22 @@ export default function Checkout() {
       try {
         const stored = localStorage.getItem(`stride_profile_${currentUser.uid}`);
         if (stored) extraData = JSON.parse(stored);
-      } catch (e) {}
+      } catch {
+        /* ignore profile cache */
+      }
 
-      setFormData((prev) => ({
-        ...prev,
-        email: prev.email || currentUser.email || "",
-        fname: prev.fname || autoFname || "",
-        lname: prev.lname || autoLname || "",
-        address: prev.address || extraData.address || "",
-        city: prev.city || extraData.city || "",
-        postal: prev.postal || extraData.postalCode || "",
-      }));
+      const t = setTimeout(() => {
+        setFormData((prev) => ({
+          ...prev,
+          email: prev.email || currentUser.email || "",
+          fname: prev.fname || autoFname || "",
+          lname: prev.lname || autoLname || "",
+          address: prev.address || extraData.address || "",
+          city: prev.city || extraData.city || "",
+          postal: prev.postal || extraData.postalCode || "",
+        }));
+      }, 0);
+      return () => clearTimeout(t);
     }
   }, [currentUser]);
   const [countryError, setCountryError] = useState(false);
@@ -83,15 +86,15 @@ export default function Checkout() {
 
   // Shipping & Payment State
   const [shippingOptions, setShippingOptions] = useState([]);
+  const [selectedShippingId, setSelectedShippingId] = useState(null);
   const [selectedShippingCost, setSelectedShippingCost] = useState(0);
   const [selectedShippingTitle, setSelectedShippingTitle] = useState("");
-  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
   // Discount / Coupon State
   const [appliedOffer, setAppliedOffer] = useState(null);
 
   // Identify which item gets the discount for UI display
-  const discountedItemId = React.useMemo(() => {
+  const discountedItemId = useMemo(() => {
     if (!appliedOffer || cartItems.length === 0) return null;
     if (appliedOffer.type === "product") return appliedOffer.target_product_id;
     
@@ -114,28 +117,35 @@ export default function Checkout() {
   );
   const finalTotal = Math.max(0, subtotal + selectedShippingCost - discount);
 
+  // Lazily load Stripe SDK only when user visits /checkout
+  useEffect(() => {
+    if (typeof window === "undefined" || window.Stripe) return;
+    if (document.querySelector('script[src="https://js.stripe.com/v3/"]')) return;
+    const stripeScript = document.createElement("script");
+    stripeScript.src = "https://js.stripe.com/v3/";
+    stripeScript.async = true;
+    document.head.appendChild(stripeScript);
+  }, []);
+
   // ==========================================
   // BULLETPROOF IP TRACKING & COUNTRIES LOAD
   // ==========================================
   useEffect(() => {
     const loadCountries = async () => {
       try {
-        // Clone the local copy of countries list so we don't mutate imported ref
         let localCountries = structuredClone(countriesData);
 
         let userCountryName = null;
         try {
-          // Use a more robust geo-location logic
           const getGeo = async () => {
+            const cached = getDetectedCountry();
+            if (cached) return cached;
             try {
-              const res = await fetch(getApiUrl("/api/currency/detect-ip"));
-              if (res.ok) {
-                const data = await res.json();
-                if (data.success && data.country) {
-                  return data.country;
-                }
-              }
-            } catch (e) {}
+              const geo = await initCurrencyDetection();
+              if (geo?.country) return geo.country;
+            } catch {
+              /* fallback to timezone */
+            }
 
             // Timezone fallback
             const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
@@ -151,7 +161,7 @@ export default function Checkout() {
           };
 
           userCountryName = await getGeo();
-        } catch (err) {
+        } catch {
           console.warn("Geo-location failed, using default.");
         }
 
@@ -198,12 +208,13 @@ export default function Checkout() {
       try {
         const { data, error } = await window.supabase
           .from("delivery_options")
-          .select("*")
+          .select("id, name, cost, estimated_time, status")
           .order("cost", { ascending: true });
 
         if (error) throw error;
         if (data && data.length > 0) {
           setShippingOptions(data);
+          setSelectedShippingId(data[0].id);
           setSelectedShippingCost(parseFloat(data[0].cost));
           setSelectedShippingTitle(data[0].name);
         }
@@ -222,74 +233,68 @@ export default function Checkout() {
   // COUPON / DISCOUNT SYNC (Reactive)
   // ==========================================
   useEffect(() => {
-    // 1. Initial Load from LocalStorage
-    if (!appliedOffer) {
-      const savedOfferStr = localStorage.getItem("strideAppliedOffer");
-      if (savedOfferStr) {
-        try {
-          setAppliedOffer(JSON.parse(savedOfferStr));
-        } catch (e) {}
+    const t = setTimeout(() => {
+      try {
+        const savedOfferStr = localStorage.getItem("strideAppliedOffer");
+        if (savedOfferStr) setAppliedOffer(JSON.parse(savedOfferStr));
+      } catch {
+        /* ignore invalid saved offer */
       }
-    }
+    }, 0);
 
-    // 2. Setup Event Listener for NEW coupons
     const handleCouponApplied = (e) => {
       const offer = e.detail.offer;
       setAppliedOffer(offer);
-      localStorage.setItem("strideAppliedOffer", JSON.stringify(offer));
+      if (offer) localStorage.setItem("strideAppliedOffer", JSON.stringify(offer));
+      else localStorage.removeItem("strideAppliedOffer");
     };
 
     window.addEventListener("couponApplied", handleCouponApplied);
-    return () => window.removeEventListener("couponApplied", handleCouponApplied);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("couponApplied", handleCouponApplied);
+    };
   }, []);
 
   // 3. Reactive Discount Calculation
   useEffect(() => {
-    if (!appliedOffer || cartItems.length === 0) {
-      if (discount !== 0) {
-        setDiscount(0);
-        localStorage.setItem("strideDiscount", "0");
-      }
-      return;
-    }
-
-    let calculatedDiscount = 0;
-
-    if (appliedOffer.type === "coupon") {
-      // OVERALL COUPON: Find most expensive product and apply percentage to it
-      let mostExpensiveItem = cartItems[0];
-      cartItems.forEach(item => {
-        if (item.price > mostExpensiveItem.price) {
-          mostExpensiveItem = item;
+    const t = setTimeout(() => {
+      if (!appliedOffer || cartItems.length === 0) {
+        if (discount !== 0) {
+          setDiscount(0);
+          localStorage.setItem("strideDiscount", "0");
         }
-      });
-      
-      // Apply percentage to ONE unit of the most expensive item
-      calculatedDiscount = mostExpensiveItem.price * (appliedOffer.discount_percentage / 100);
-    } 
-    else if (appliedOffer.type === "product") {
-      // SPECIFIC PRODUCT COUPON
-      const targetItem = cartItems.find(item => item.id === appliedOffer.target_product_id);
-      
-      if (!targetItem) {
-        // Product removed from cart -> KILL THE COUPON
-        setAppliedOffer(null);
-        localStorage.removeItem("strideAppliedOffer");
-        setDiscount(0);
-        localStorage.setItem("strideDiscount", "0");
-        if (window.showToast) window.showToast("Coupon removed: linked product is no longer in cart.", "info");
         return;
       }
 
-      // Apply to all units of that specific product
-      calculatedDiscount = (targetItem.price * targetItem.quantity) * (appliedOffer.discount_percentage / 100);
-    }
+      let calculatedDiscount = 0;
 
-    if (Math.abs(discount - calculatedDiscount) > 0.01) {
-      setDiscount(calculatedDiscount);
-      localStorage.setItem("strideDiscount", calculatedDiscount.toString());
-    }
-  }, [cartItems, appliedOffer, setDiscount]);
+      if (appliedOffer.type === "coupon") {
+        let mostExpensiveItem = cartItems[0];
+        cartItems.forEach((item) => {
+          if (item.price > mostExpensiveItem.price) mostExpensiveItem = item;
+        });
+        calculatedDiscount = mostExpensiveItem.price * (appliedOffer.discount_percentage / 100);
+      } else if (appliedOffer.type === "product") {
+        const targetItem = cartItems.find((item) => item.id === appliedOffer.target_product_id);
+        if (!targetItem) {
+          setAppliedOffer(null);
+          localStorage.removeItem("strideAppliedOffer");
+          setDiscount(0);
+          localStorage.setItem("strideDiscount", "0");
+          if (window.showToast) window.showToast("Coupon removed: linked product is no longer in cart.", "info");
+          return;
+        }
+        calculatedDiscount = targetItem.price * targetItem.quantity * (appliedOffer.discount_percentage / 100);
+      }
+
+      if (Math.abs(discount - calculatedDiscount) > 0.01) {
+        setDiscount(calculatedDiscount);
+        localStorage.setItem("strideDiscount", calculatedDiscount.toString());
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [cartItems, appliedOffer, discount, setDiscount]);
 
   // ==========================================
   // HANDLERS
@@ -345,7 +350,6 @@ export default function Checkout() {
     if (testConfig.enableStripeCheckout === false) {
       if (window.showToast) window.showToast("Stripe Checkout Disabled (Testing Lab Mode)", "info");
       setStep(3); // Go to step 3 but don't call initiateStripeCheckout
-      setIsProcessingPayment(false);
       return;
     }
 
@@ -357,7 +361,6 @@ export default function Checkout() {
   // STRIPE PAYMENT INTEGRATION
   // ==========================================
   const initiateStripeCheckout = async () => {
-    setIsProcessingPayment(true);
 
     // Find the item that gets the discount for Stripe
     let discountTargetId = null;
@@ -419,18 +422,28 @@ export default function Checkout() {
     }
 
     try {
+      const idToken = currentUser ? await currentUser.getIdToken().catch(() => null) : null;
       const response = await fetch(
         getApiUrl("/api/payments/create-checkout-session"),
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
           body: JSON.stringify({
-            items: checkoutItems,
+            items: cartItems.map((i) => ({
+              id: i.id,
+              size: i.size,
+              color: i.color,
+              quantity: i.quantity,
+            })),
             customerEmail: customerEmail,
             customerName: customerFullName,
-            userId: currentUser?.uid || null,
             shippingInfo: checkoutPayload.shippingInfo,
-            appliedDiscount: discount || 0,
+            couponCode: appliedOffer?.code || null,
+            deliveryOptionId: selectedShippingId,
+            deliveryOptionName: selectedShippingTitle,
           }),
         },
       );
@@ -450,7 +463,6 @@ export default function Checkout() {
       console.error("Stripe Checkout Error:", error);
       if (window.showToast)
         window.showToast("Payment Error: " + error.message, "error");
-      setIsProcessingPayment(false);
       goToStep(2);
     }
   };
@@ -760,6 +772,7 @@ export default function Checkout() {
                                 selectedShippingCost === parseFloat(opt.cost)
                               }
                               onChange={() => {
+                                setSelectedShippingId(opt.id);
                                 setSelectedShippingCost(parseFloat(opt.cost));
                                 setSelectedShippingTitle(opt.name);
                               }}

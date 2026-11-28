@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect, useCallback } from "react";
 
 const CurrencyContext = createContext();
 
@@ -28,7 +28,7 @@ export const CurrencyProvider = ({ children }) => {
     return () => window.removeEventListener("currencyUpdated", handleUpdate);
   }, []);
 
-  const formatPrice = (amount) => {
+  const formatPrice = useCallback((amount) => {
     if (amount === undefined || amount === null || isNaN(Number(amount))) {
       return `${symbol} 0`;
     }
@@ -47,14 +47,14 @@ export const CurrencyProvider = ({ children }) => {
         maximumFractionDigits: 0,
       });
       return formatter.format(converted);
-    } catch (e) {
+    } catch {
       return `${symbol}${converted.toLocaleString()}`;
     }
-  };
+  }, [currency, rate, symbol]);
 
   useEffect(() => {
     window.formatPrice = formatPrice;
-  }, [currency, rate, symbol]);
+  }, [formatPrice]);
 
   return (
     <CurrencyContext.Provider

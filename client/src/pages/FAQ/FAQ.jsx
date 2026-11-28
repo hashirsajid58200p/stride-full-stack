@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import { Fragment, useState, useRef, useEffect } from "react";
 import { Link } from "react-router-dom";
 import SEO from "../../components/SEO/SEO";
 import styles from "./FAQ.module.css";
@@ -88,6 +88,11 @@ const faqData = [
 
 const FaqItem = ({ question, answer, isOpen, onClick }) => {
   const contentRef = useRef(null);
+  const [maxHeight, setMaxHeight] = useState("0px");
+
+  useEffect(() => {
+    setMaxHeight(isOpen ? `${contentRef.current?.scrollHeight || 300}px` : "0px");
+  }, [isOpen, answer]);
 
   return (
     <div className={`${styles["faq-item"]} ${isOpen ? styles.active : ""}`}>
@@ -101,9 +106,7 @@ const FaqItem = ({ question, answer, isOpen, onClick }) => {
       <div
         className={styles["faq-answer"]}
         ref={contentRef}
-        style={{
-          maxHeight: isOpen ? `${contentRef.current?.scrollHeight}px` : "0px",
-        }}
+        style={{ maxHeight }}
       >
         <p>{answer}</p>
       </div>
@@ -216,7 +219,7 @@ export default function FAQ() {
                     const globalIndex = `${sIndex}-${qIndex}`;
 
                     return (
-                      <React.Fragment key={globalIndex}>
+                      <Fragment key={globalIndex}>
                         <FaqItem
                           question={item.q}
                           answer={item.a}
@@ -227,7 +230,7 @@ export default function FAQ() {
                         {qIndex < section.questions.length - 1 && (
                           <div className={styles["faq-item-divider"]}></div>
                         )}
-                      </React.Fragment>
+                      </Fragment>
                     );
                   })}
                 </div>

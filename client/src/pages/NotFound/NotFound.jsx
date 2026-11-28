@@ -1,4 +1,3 @@
-import React from "react";
 import { Link } from "react-router-dom";
 import SEO from "../../components/SEO/SEO";
 import styles from "./NotFound.module.css";

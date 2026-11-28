@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
 import { useCart } from "../../context/CartContext";
@@ -8,16 +8,12 @@ import {
   onAuthStateChanged,
 } from "firebase/auth";
 import { auth } from "../../firebaseConfig";
-import { getDatabase, ref, get } from "firebase/database";
 import Wishlist from "../../components/ECommerce/Wishlist";
 import ProfileLoader from "../../components/UI/ProfileLoader";
 import ProfileSettings from "../../components/ECommerce/ProfileSettings/ProfileSettings";
 import SEO from "../../components/SEO/SEO";
 import { applyTheme } from "../../utils/theme";
 import styles from "./UserDashboard.module.css";
-
-const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dwagwbklz/image/upload";
-const CLOUDINARY_UPLOAD_PRESET = "ml_default";
 
 export default function UserDashboard() {
   const navigate = useNavigate();
@@ -113,11 +109,23 @@ export default function UserDashboard() {
 
     const fetchData = async () => {
       try {
-        // Orders - Fetch authenticated user's orders via backend API (RLS protected)
         const token = await user.getIdToken();
-        const ordersRes = await fetch(getApiUrl("/api/payments/my-orders"), {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const [ordersRes, dropsRes, notifRes] = await Promise.all([
+          fetch(getApiUrl("/api/payments/my-orders"), {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          window.supabase
+            .from("products")
+            .select("id, brand, name, price, main_image_url, created_at")
+            .order("created_at", { ascending: false })
+            .limit(3),
+          window.supabase
+            .from("platform_notifications")
+            .select("id, title, message, type, is_read, created_at, related_id")
+            .order("created_at", { ascending: false })
+            .limit(10),
+        ]);
+
         const ordersJson = await ordersRes.json();
         const ordersData = ordersRes.ok ? ordersJson.orders : [];
 
@@ -126,7 +134,9 @@ export default function UserDashboard() {
             if (typeof order.items === "string")
               try {
                 order.items = JSON.parse(order.items);
-              } catch (e) {}
+              } catch {
+                /* keep raw items */
+              }
             if (!order.is_manual_override) {
               const diffHours =
                 (new Date() - new Date(order.created_at)) / (1000 * 60 * 60);
@@ -140,21 +150,8 @@ export default function UserDashboard() {
           setOrders(processed);
         }
 
-        // Drops
-        const { data: dropsData } = await window.supabase
-          .from("products")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(3);
-        if (dropsData) setLatestDrops(dropsData);
-
-        // Notifications
-        const { data: notifData } = await window.supabase
-          .from("platform_notifications")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(10);
-        if (notifData) setNotifications(notifData);
+        if (dropsRes?.data) setLatestDrops(dropsRes.data);
+        if (notifRes?.data) setNotifications(notifRes.data);
       } catch (err) {
         console.error("Dashboard Fetch Error:", err);
       }

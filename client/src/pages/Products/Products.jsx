@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
 import ProductCards from "../../components/ECommerce/ProductCards";
@@ -15,7 +15,7 @@ const DEFAULT_SIDEBAR = {
 };
 
 export default function Products() {
-  const { currency, rate, symbol } = useCurrency();
+  const { symbol } = useCurrency();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeCategory = searchParams.get("category") || "all";
 
@@ -65,7 +65,7 @@ export default function Products() {
 
         const { data, error } = await window.supabase
           .from("products")
-          .select("*, product_sizes ( size ), reviews ( rating )")
+          .select("id, brand, name, price, tags, main_image_url, created_at, product_sizes ( size ), reviews ( rating )")
           .order("created_at", { ascending: false });
 
         if (error) throw error;
@@ -246,10 +246,12 @@ export default function Products() {
 
   // Reset page and vector results when search query changes
   useEffect(() => {
-    setCurrentPage(1);
+    const initTimer = setTimeout(() => {
+      setCurrentPage(1);
+      if (searchQuery === "") setVectorResults(null);
+    }, 0);
     if (searchQuery === "") {
-      setVectorResults(null);
-      return;
+      return () => clearTimeout(initTimer);
     }
 
     // Debounce Vector Search
@@ -274,7 +276,10 @@ export default function Products() {
       }
     }, 500);
 
-    return () => clearTimeout(delayDebounceFn);
+    return () => {
+      clearTimeout(initTimer);
+      clearTimeout(delayDebounceFn);
+    };
   }, [searchQuery]);
 
   // Read config safely
@@ -282,7 +287,9 @@ export default function Products() {
   try {
     const stored = localStorage.getItem("stride_sidebar_filters");
     if (stored) sidebarConfig = JSON.parse(stored);
-  } catch (e) {}
+  } catch {
+    /* keep default sidebar config */
+  }
 
   const sortOptions = [
     { value: "default", label: "Default" },

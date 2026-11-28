@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 
 const BRAND_COLORS = [
   "#ff6b00", "#3b82f6", "#10b981", "#8b5cf6", "#f59e0b",
@@ -10,7 +10,6 @@ const OverviewSection = ({
   styles,
   totalInventoryValue,
   products = [],
-  lowStockCount,
   offers = [],
   totalIncome = 0,
   orders = [],
@@ -311,7 +310,7 @@ const OverviewSection = ({
                 className={styles["admin-product-card"]}
               >
                 <div className={styles["prod-img"]}>
-                  <img src={p.main_image_url || "/images/placeholders/shoe_placeholder.png"} alt={p.name} />
+                  <img src={p.main_image_url || "/images/logos/stride_logo_dark.png"} alt={p.name} loading="lazy" decoding="async" />
                 </div>
                 <div className={styles["prod-info"]}>
                   <h4>{p.name}</h4>

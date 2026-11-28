@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
 import {
@@ -8,7 +8,6 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
 } from "firebase/auth";
-import { getDatabase, ref, get } from "firebase/database";
 import styles from "./Login.module.css";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import SEO from "../../components/SEO/SEO";
@@ -55,23 +54,11 @@ export default function Login() {
         throw new Error(result.error || "Server verification failed");
       }
 
-      // Check role from server verification response, refreshed token claims, and RTDB
+      // Check role strictly from verified token claims and server verification response
       const idTokenResult = await user.getIdTokenResult(true);
-      let isUserAdmin =
+      const isUserAdmin =
         idTokenResult.claims?.role === "admin" ||
         result.user?.role === "admin";
-
-      if (!isUserAdmin) {
-        try {
-          const db = getDatabase();
-          const roleSnapshot = await get(ref(db, `users/${user.uid}/role`));
-          if (roleSnapshot.exists() && roleSnapshot.val() === "admin") {
-            isUserAdmin = true;
-          }
-        } catch (dbErr) {
-          console.warn("Client RTDB role check:", dbErr);
-        }
-      }
 
       if (isUserAdmin) {
         localStorage.setItem("userRole", "admin");

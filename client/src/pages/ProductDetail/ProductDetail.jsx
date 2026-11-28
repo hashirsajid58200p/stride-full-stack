@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCart } from "../../context/CartContext";
 import ProductCards from "../../components/ECommerce/ProductCards";
@@ -10,6 +10,7 @@ import styles from "./ProductDetail.module.css";
 import { useCurrency } from "../../context/CurrencyContext";
 import { useOffers } from "../../context/OfferContext";
 import { getAdminTestConfig } from "../../utils/testConfig";
+import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 
 const getColorHexFallback = (colorStr) => {
   const str = colorStr.toLowerCase().replace(/\s|-/g, "");
@@ -66,12 +67,12 @@ const getColorHexFallback = (colorStr) => {
 };
 
 export default function ProductDetail() {
-  const { currency, rate, symbol } = useCurrency();
+  useCurrency();
   const { getDiscountedPrice, getProductFlashSale } = useOffers();
   const { slug } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { setCartItems, setIsCartOpen } = useCart();
+  const { setCartItems } = useCart();
 
   const rawId = searchParams.get("id");
   const extractedId = slug ? extractIdFromSlug(slug) : null;
@@ -104,9 +105,9 @@ export default function ProductDetail() {
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
 
-  const overlayRef = React.useRef(null);
-  const touchStartDistRef = React.useRef(null);
-  const touchStartScaleRef = React.useRef(1);
+  const overlayRef = useRef(null);
+  const touchStartDistRef = useRef(null);
+  const touchStartScaleRef = useRef(1);
 
   // Computed Rating
   let reviewCount = 0;
@@ -213,7 +214,7 @@ export default function ProductDetail() {
         e.touches[0].clientY - e.touches[1].clientY
       );
       const ratio = dist / touchStartDistRef.current;
-      setZoomScale((prev) => {
+      setZoomScale(() => {
         const next = Math.max(1, Math.min(4, touchStartScaleRef.current * ratio));
         if (next === 1) setDragOffset({ x: 0, y: 0 });
         return next;
@@ -234,20 +235,28 @@ export default function ProductDetail() {
   // 1. Initial Fetch
   useEffect(() => {
     if (!productId) {
-      setLoading(false);
-      return;
+      const t = setTimeout(() => setLoading(false), 0);
+      return () => clearTimeout(t);
     }
 
     const fetchProductData = async () => {
       try {
         if (!window.supabase) throw new Error("Database not connected.");
 
-        const { data, error: fetchError } = await window.supabase
-          .from("products")
-          .select(`*, product_colors (*), product_sizes (*), reviews (rating)`)
-          .eq("id", productId)
-          .single();
+        const [mainRes, relatedRes] = await Promise.all([
+          window.supabase
+            .from("products")
+            .select("id, brand, name, description, price, tags, main_image_url, created_at, product_colors (*), product_sizes (*), reviews (rating)")
+            .eq("id", productId)
+            .single(),
+          window.supabase
+            .from("products")
+            .select("id, brand, name, price, tags, main_image_url, created_at, reviews(rating)")
+            .neq("id", productId)
+            .limit(30),
+        ]);
 
+        const { data, error: fetchError } = mainRes;
         if (fetchError) throw fetchError;
 
         setProduct(data);
@@ -301,12 +310,8 @@ export default function ProductDetail() {
           if (firstAvailable) setActiveSize(firstAvailable.size);
         }
 
-        // Fetch Related Products Pool
-        const { data: relatedPool } = await window.supabase
-          .from("products")
-          .select("*, reviews(rating)")
-          .neq("id", data.id)
-          .limit(30);
+        // Use concurrently fetched related products pool
+        const relatedPool = relatedRes?.data;
 
         if (relatedPool && relatedPool.length > 0) {
           try {
@@ -435,9 +440,9 @@ export default function ProductDetail() {
   }, [loading, product]);
 
   // 2. Wishlist Sync
-  const checkWishlistStatus = () => {
+  const checkWishlistStatus = useCallback(() => {
     if (!product || !activeColor) return;
-    let wished = false;
+    let wished;
     if (window.WishlistEngine) {
       wished = window.WishlistEngine.isSpecificWished(
         product.id,
@@ -454,10 +459,10 @@ export default function ProductDetail() {
       wished = list.some((item) => String(item.id).toLowerCase() === targetId);
     }
     setIsWished(wished);
-  };
+  }, [product, activeColor]);
 
   useEffect(() => {
-    checkWishlistStatus();
+    const t = setTimeout(checkWishlistStatus, 0);
     window.addEventListener("wishlistUpdated", checkWishlistStatus);
     
     const authListener = () => checkWishlistStatus();
@@ -467,10 +472,11 @@ export default function ProductDetail() {
       window.addEventListener("firebaseInitialized", authListener);
     }
     return () => {
+      clearTimeout(t);
       window.removeEventListener("wishlistUpdated", checkWishlistStatus);
       window.removeEventListener("firebaseInitialized", authListener);
     };
-  }, [product, activeColor]);
+  }, [checkWishlistStatus]);
 
   // Handlers
   const handleColorChange = (colorObj) => {
@@ -677,9 +683,11 @@ export default function ProductDetail() {
             >
               {!loading && (
                 <img
-                  src={mainImage}
+                  src={optimizeCloudinaryUrl(mainImage, 900)}
                   alt={product?.name ? `${product.name} ${product.brand}` : "Stride Footwear"}
-                  loading="lazy"
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="async"
                   style={{ opacity: imgOpacity }}
                 />
               )}
@@ -708,7 +716,12 @@ export default function ProductDetail() {
                     className={`${styles.thumbnail} ${mainImage === imgUrl ? styles.active : ""}`}
                     onClick={() => handleThumbnailClick(imgUrl)}
                   >
-                    <img src={imgUrl} alt={`View ${i + 1}`} />
+                    <img
+                      src={optimizeCloudinaryUrl(imgUrl, 200)}
+                      alt={`View ${i + 1}`}
+                      loading="lazy"
+                      decoding="async"
+                    />
                   </button>
                 ))
               )}

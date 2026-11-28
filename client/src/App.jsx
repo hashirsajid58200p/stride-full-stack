@@ -1,4 +1,4 @@
-import React, { useEffect, useState, lazy, Suspense } from "react";
+import { useEffect, useState, lazy, Suspense } from "react";
 import { Routes, Route, useLocation, Navigate } from "react-router-dom";
 import { useUserRole } from "./hooks/useUserRole";
 import SEO from "./components/SEO/SEO";
@@ -8,9 +8,7 @@ import { getAdminTestConfig } from "./utils/testConfig";
 // Components
 import Header from "./components/Layout/Header";
 import Footer from "./components/Layout/Footer";
-import Support from "./components/Layout/Support";
 import Cart from "./components/ECommerce/Cart";
-import Loader from "./components/UI/Loader";
 import RouteLoader from "./components/UI/RouteLoader/RouteLoader";
 import ErrorBoundary from "./components/UI/ErrorBoundary/ErrorBoundary";
 import Notification from "./components/UI/Notification";
@@ -50,6 +48,7 @@ const FAQ = lazyWithRetry(() => import("./pages/FAQ"));
 const PrivacyPolicy = lazyWithRetry(() => import("./pages/PrivacyPolicy"));
 const ReturnExchange = lazyWithRetry(() => import("./pages/ReturnExchange"));
 const NotFound = lazyWithRetry(() => import("./pages/NotFound/NotFound"));
+const Support = lazyWithRetry(() => import("./components/Layout/Support"));
 
 // Scroll To Top on route change
 function ScrollToTop() {
@@ -83,7 +82,7 @@ const GLOBAL_SCHEMA = {
       "@id": "https://stride-full-stack.vercel.app/#organization",
       "name": "Stride",
       "url": "https://stride-full-stack.vercel.app",
-      "logo": "https://stride-full-stack.vercel.app/logo.png",
+      "logo": "https://stride-full-stack.vercel.app/images/logos/stride_logo_dark.png",
       "description": "Stride - Premium Athletic & Lifestyle Footwear",
       "sameAs": [
         "https://twitter.com/stridefootwear",
@@ -111,6 +110,25 @@ function App() {
   const location = useLocation();
   const { isAdmin, loading: roleLoading } = useUserRole();
   const [showChat, setShowChat] = useState(() => getAdminTestConfig().enableChatbot !== false);
+  const [chatBootstrapped, setChatBootstrapped] = useState(false);
+
+  useEffect(() => {
+    if (chatBootstrapped) return;
+    const bootstrap = () => setChatBootstrapped(true);
+    const events = ["pointerdown", "keydown", "scroll", "stride_open_chatbot"];
+    events.forEach((ev) => window.addEventListener(ev, bootstrap, { once: true, passive: true }));
+    const idleId = typeof window.requestIdleCallback === "function"
+      ? window.requestIdleCallback(bootstrap, { timeout: 2500 })
+      : null;
+    const timerId = setTimeout(bootstrap, 2500);
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, bootstrap));
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+      clearTimeout(timerId);
+    };
+  }, [chatBootstrapped]);
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -205,9 +223,13 @@ function App() {
       {/* 1. Header is rendered on allowed pages */}
       {shouldShowHeaderFooter && <Header />}
 
-      {/* Global Elements - Keep Support mounted so toggle off/on restores instantly */}
+      {/* Global Elements - Defer Support chunk until interaction/idle, keep mounted once bootstrapped */}
       <Cart />
-      <Support visible={showChat && location.pathname !== "/order-confirmation"} />
+      {chatBootstrapped && (
+        <Suspense fallback={null}>
+          <Support visible={showChat && location.pathname !== "/order-confirmation"} />
+        </Suspense>
+      )}
 
       <ScrollToTop />
       <div className="app-content">

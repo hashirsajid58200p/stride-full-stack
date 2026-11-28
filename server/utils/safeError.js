@@ -5,9 +5,10 @@
  * stack traces, database schema fragments, or library details to the client.
  */
 function sendError(res, status, publicMessage, err = null) {
+  const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
   if (err) {
     console.error(`[Server SafeError - ${status}] ${publicMessage}:`, err.message || err);
-    if (err.stack && process.env.NODE_ENV !== "production") {
+    if (err.stack && !isProd) {
       console.error(err.stack);
     }
   }

@@ -1,65 +1,258 @@
-const crypto = require("crypto");
 // server/controllers/paymentController.js
+const crypto = require("crypto");
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const supabaseAdmin = require("../config/supabaseAdmin");
 const redisService = require("../services/redisService");
 
+function isOfferValid(offer) {
+  if (!offer || offer.status !== "Active") return false;
+  if (!offer.valid_until) return true;
+  const expiry = new Date(offer.valid_until);
+  if (Number.isNaN(expiry.getTime())) return true;
+  return new Date() <= expiry;
+}
+
+function maskEmail(email) {
+  if (!email || typeof email !== "string" || !email.includes("@")) return "";
+  const [local, domain] = email.split("@");
+  const prefix = local.slice(0, Math.min(2, local.length));
+  return `${prefix}***@${domain}`;
+}
+
+function sanitizeOrderForViewer(order, viewer) {
+  if (!order) return order;
+  const isAdmin = viewer?.role === "admin";
+  const isOwnerByUid = Boolean(order.user_id && viewer?.uid && order.user_id === viewer.uid);
+  const isOwnerByVerifiedEmail = Boolean(
+    viewer?.email_verified === true &&
+      viewer?.email &&
+      order.email &&
+      viewer.email.toLowerCase() === order.email.toLowerCase()
+  );
+
+  if (isAdmin || isOwnerByUid || isOwnerByVerifiedEmail) {
+    return order;
+  }
+
+  return {
+    id: order.id,
+    created_at: order.created_at,
+    full_name: "Customer",
+    email: maskEmail(order.email),
+    total_amount: order.total_amount,
+    items_count: order.items_count,
+    items: order.items,
+    status: order.status,
+  };
+}
+
+async function insertOrderIdempotent(orderPayload) {
+  let attempt = await supabaseAdmin
+    .from("orders")
+    .insert([orderPayload])
+    .select()
+    .single();
+
+  if (attempt.error?.code === "42703") {
+    // Backwards-compatible fallback until migrations 002/003 (005) are applied
+    const { stripe_session_id: _s, user_id: _u, ...legacyPayload } = orderPayload;
+    attempt = await supabaseAdmin
+      .from("orders")
+      .insert([legacyPayload])
+      .select()
+      .single();
+  }
+
+  return attempt;
+}
+
+async function decrementOrderStock(items = []) {
+  for (const item of items) {
+    if (item.id && item.size !== undefined && item.size !== null) {
+      const numericSize = parseFloat(item.size);
+      if (!Number.isNaN(numericSize)) {
+        try {
+          const { data: success, error: rpcError } = await supabaseAdmin.rpc("decrement_stock", {
+            p_product_id: String(item.id),
+            p_size: numericSize,
+            p_qty: parseInt(item.quantity, 10) || 1,
+          });
+
+          if (rpcError) {
+            console.warn(`[Stock] decrement_stock RPC warning for product ${item.id}:`, rpcError.message);
+          } else if (success === false) {
+            console.warn(`[Stock] Product ${item.id} size ${numericSize} had insufficient stock during fulfillment.`);
+          }
+        } catch (stockErr) {
+          console.error(`[Stock] decrement_stock error for product ${item.id}:`, stockErr.message);
+        }
+      }
+    }
+  }
+}
+
 /**
- * Creates a Stripe Checkout Session with server-verified prices and inventory
+ * Creates a Stripe Checkout Session with strict server-verified prices, offers, shipping, and inventory.
  */
 exports.createCheckoutSession = async (req, res) => {
   try {
-    const { items, customerEmail, customerName, userId, shippingInfo, appliedDiscount = 0 } = req.body;
+    const {
+      items,
+      customerEmail,
+      customerName,
+      shippingInfo,
+      couponCode,
+      deliveryOptionId,
+      deliveryOptionName,
+    } = req.body;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: "Cart items are required" });
     }
 
-    // 1. Fetch authoritative product data from database
-    const productIds = items.map((i) => i.id).filter(Boolean);
-    const { data: dbProducts, error: dbError } = await supabaseAdmin
-      .from("products")
-      .select("id, name, price, brand, main_image_url")
-      .in("id", productIds);
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const rawIds = items.map((i) => (typeof i?.id === "string" ? i.id.trim() : ""));
+    if (rawIds.some((id) => !UUID_RE.test(id))) {
+      return res.status(400).json({ error: "Valid product IDs are required for all cart items" });
+    }
+    const productIds = [...new Set(rawIds)];
 
-    if (dbError) {
-      console.error("[Checkout] Failed to fetch product prices from DB:", dbError.message);
+    // 1. Fetch authoritative products, sizes, offers, and delivery options from database
+    const [prodRes, sizesRes, offersRes, delivRes] = await Promise.all([
+      supabaseAdmin
+        .from("products")
+        .select("id, name, price, brand, main_image_url")
+        .in("id", productIds),
+      supabaseAdmin
+        .from("product_sizes")
+        .select("product_id, size, stock_quantity")
+        .in("product_id", productIds),
+      supabaseAdmin
+        .from("offers")
+        .select("id, type, target_product_id, code, discount_percentage, usage_limit, valid_until, status")
+        .eq("status", "Active"),
+      supabaseAdmin
+        .from("delivery_options")
+        .select("id, name, cost, status")
+        .eq("status", "Active"),
+    ]);
+
+    if (prodRes.error) {
+      console.error("[Checkout] Failed to fetch product prices from DB:", prodRes.error.message);
       return res.status(500).json({ error: "Unable to verify product prices" });
     }
 
-    const dbProductMap = new Map((dbProducts || []).map((p) => [p.id, p]));
+    const dbProductMap = new Map((prodRes.data || []).map((p) => [p.id, p]));
+    const dbSizes = sizesRes.data || [];
+    const activeOffers = (offersRes.data || []).filter(isOfferValid);
+    const activeFlashSales = activeOffers.filter((o) => o.type === "flash_sale");
+    const activeDeliveries = delivRes.data || [];
 
-    // 2. Validate and enforce authoritative database prices (Reject client price tampering)
+    // 2. Validate every product exists, has sufficient stock, and compute authoritative post-flash-sale price
     let computedSubtotal = 0;
-    const verifiedItems = items.map((clientItem) => {
-      const dbProduct = dbProductMap.get(clientItem.id);
-      const verifiedPrice = dbProduct ? Number(dbProduct.price) : Number(clientItem.price || 0);
+    const requestedQtyBySize = new Map();
+    const verifiedItems = [];
 
-      if (dbProduct && Number(clientItem.price) !== verifiedPrice) {
-        console.warn(
-          `[Checkout Security] Price mismatch for product "${clientItem.name}" (ID: ${clientItem.id}). Client sent $${clientItem.price}, DB authoritative price is $${verifiedPrice}. Using DB price.`
-        );
+    for (const clientItem of items) {
+      const dbProduct = clientItem?.id ? dbProductMap.get(clientItem.id) : null;
+      if (!dbProduct) {
+        return res.status(400).json({
+          error: `Product "${clientItem?.name || clientItem?.id || "unknown"}" is no longer available.`,
+        });
       }
 
       const qty = Math.max(1, parseInt(clientItem.quantity, 10) || 1);
-      computedSubtotal += verifiedPrice * qty;
+      const requestedSize = clientItem.size !== undefined && clientItem.size !== null ? String(clientItem.size) : "Standard";
 
-      return {
-        id: clientItem.id,
-        name: dbProduct?.name || clientItem.name,
-        brand: dbProduct?.brand || clientItem.brand || "Stride",
-        price: verifiedPrice,
-        size: clientItem.size || "Standard",
+      // Check stock if numeric/matching size rows exist for this product
+      const productSizeRows = dbSizes.filter((s) => s.product_id === dbProduct.id);
+      if (productSizeRows.length > 0 && requestedSize !== "Standard") {
+        const matchedSize = productSizeRows.find(
+          (s) => String(s.size) === requestedSize || Number(s.size) === Number(requestedSize)
+        );
+        if (!matchedSize) {
+          return res.status(400).json({
+            error: `Size ${requestedSize} is not available for ${dbProduct.name}.`,
+          });
+        }
+        const sizeKey = `${dbProduct.id}:${matchedSize.size}`;
+        const accumulatedQty = (requestedQtyBySize.get(sizeKey) || 0) + qty;
+        requestedQtyBySize.set(sizeKey, accumulatedQty);
+
+        if (accumulatedQty > (matchedSize.stock_quantity || 0)) {
+          return res.status(400).json({
+            error: `Insufficient stock for ${dbProduct.name} (Size ${matchedSize.size}). Available: ${matchedSize.stock_quantity || 0}.`,
+          });
+        }
+      }
+
+      const basePrice = Number(dbProduct.price) || 0;
+      const applicableFlashSale =
+        activeFlashSales.find((s) => s.target_product_id === dbProduct.id) ||
+        activeFlashSales.find((s) => s.target_product_id === null);
+
+      const effectiveUnitPrice = applicableFlashSale
+        ? Math.max(0, Number((basePrice * (1 - Number(applicableFlashSale.discount_percentage || 0) / 100)).toFixed(2)))
+        : basePrice;
+
+      computedSubtotal += effectiveUnitPrice * qty;
+
+      verifiedItems.push({
+        id: dbProduct.id,
+        name: dbProduct.name,
+        brand: dbProduct.brand || "Stride",
+        price: effectiveUnitPrice,
+        size: requestedSize,
         color: clientItem.color || "Default",
         quantity: qty,
-        img: dbProduct?.main_image_url || clientItem.img || "",
-      };
-    });
+        img: dbProduct.main_image_url || "",
+      });
+    }
 
-    const verifiedDiscount = Math.max(0, Number(appliedDiscount) || 0);
-    const finalTotal = Math.max(0, computedSubtotal - verifiedDiscount);
+    // 3. Server-side coupon / offer discount computation (NEVER trust req.body.appliedDiscount)
+    let verifiedDiscount = 0;
+    let appliedOfferRecord = null;
+    if (couponCode && typeof couponCode === "string" && couponCode.trim()) {
+      const normalizedCode = couponCode.trim().toLowerCase();
+      appliedOfferRecord = activeOffers.find(
+        (o) => o.code && o.code.trim().toLowerCase() === normalizedCode
+      );
+      if (!appliedOfferRecord) {
+        return res.status(400).json({ error: "Invalid or expired coupon code." });
+      }
+      const pct = Math.min(100, Math.max(0, Number(appliedOfferRecord.discount_percentage) || 0));
+      if (appliedOfferRecord.type === "coupon") {
+        const highestUnit = verifiedItems.reduce((maxP, item) => Math.max(maxP, item.price), 0);
+        verifiedDiscount = Number((highestUnit * (pct / 100)).toFixed(2));
+      } else if (appliedOfferRecord.type === "product") {
+        const targetItem = verifiedItems.find((i) => i.id === appliedOfferRecord.target_product_id);
+        if (targetItem) {
+          verifiedDiscount = Number((targetItem.price * targetItem.quantity * (pct / 100)).toFixed(2));
+        }
+      }
+    }
 
-    // 3. Build Stripe line items using verified prices
+    // 4. Server-side shipping cost resolution from delivery_options
+    let shippingCost = 0;
+    let shippingLabel = "Standard Shipping";
+    if (deliveryOptionId !== undefined || deliveryOptionName !== undefined) {
+      const matchedDelivery = activeDeliveries.find(
+        (d) =>
+          (deliveryOptionId !== undefined && String(d.id) === String(deliveryOptionId)) ||
+          (deliveryOptionName && d.name === deliveryOptionName)
+      );
+      if (matchedDelivery) {
+        shippingCost = Math.max(0, Number(matchedDelivery.cost) || 0);
+        shippingLabel = matchedDelivery.name;
+      }
+    }
+
+    const subtotalCents = Math.round(computedSubtotal * 100);
+    const discountCents = Math.min(subtotalCents, Math.round(verifiedDiscount * 100));
+    const shippingCents = Math.round(shippingCost * 100);
+    const finalTotal = Number(((subtotalCents - discountCents + shippingCents) / 100).toFixed(2));
+
+    // 5. Build authoritative Stripe line items (+ real Stripe coupon & shipping option)
     const lineItems = verifiedItems.map((item) => ({
       price_data: {
         currency: "usd",
@@ -68,15 +261,36 @@ exports.createCheckoutSession = async (req, res) => {
           images: item.img ? [item.img] : [],
           description: `Brand: ${item.brand} | Size: ${item.size} | Color: ${item.color}`,
         },
-        unit_amount: Math.round(item.price * 100), // In cents
+        unit_amount: Math.round(item.price * 100),
       },
       quantity: item.quantity,
     }));
 
-    // If there is a validated discount, add as a negative coupon or adjust total
-    // (Stripe works best with line items representing products)
+    let stripeDiscounts;
+    if (discountCents > 0) {
+      const stripeCoupon = await stripe.coupons.create({
+        amount_off: discountCents,
+        currency: "usd",
+        duration: "once",
+        name: appliedOfferRecord?.code ? `Promo ${appliedOfferRecord.code}` : "Promo Discount",
+      });
+      stripeDiscounts = [{ coupon: stripeCoupon.id }];
+    }
 
-    // 4. Validate redirect base URL against trusted allowlist
+    const stripeShippingOptions =
+      shippingCents > 0
+        ? [
+            {
+              shipping_rate_data: {
+                type: "fixed_amount",
+                fixed_amount: { amount: shippingCents, currency: "usd" },
+                display_name: shippingLabel,
+              },
+            },
+          ]
+        : undefined;
+
+    // 6. Validate redirect base URL against trusted allowlist
     const allowedClientUrls = (
       process.env.ALLOWED_CLIENT_URLS ||
       "http://localhost:5173,http://localhost:5000,https://stride-full-stack.vercel.app"
@@ -89,39 +303,45 @@ exports.createCheckoutSession = async (req, res) => {
       clientUrl = req.headers.origin;
     }
 
-    // 5. Generate stable order UUID and create Stripe Checkout Session
+    // Bind userId strictly from verified Firebase auth token when present (never trust raw body userId)
+    const verifiedUid = req.user?.uid || "";
     const orderId = crypto.randomUUID();
-    const cleanCustomerEmail = (customerEmail || "").toLowerCase().trim();
+    const cleanCustomerEmail = (req.user?.email || customerEmail || "").toLowerCase().trim();
+    const cleanCustomerName = (customerName || req.user?.name || "Customer").trim();
 
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ["card"],
       line_items: lineItems,
+      ...(stripeDiscounts ? { discounts: stripeDiscounts } : {}),
+      ...(stripeShippingOptions ? { shipping_options: stripeShippingOptions } : {}),
       mode: "payment",
       customer_email: cleanCustomerEmail || undefined,
       client_reference_id: orderId,
       metadata: {
         orderId,
-        userId: userId || "",
-        customerName: customerName || "",
+        userId: verifiedUid,
+        customerName: cleanCustomerName,
         customerEmail: cleanCustomerEmail,
-        discount: verifiedDiscount.toString(),
-        total: finalTotal.toString(),
+        discount: (discountCents / 100).toFixed(2),
+        shipping: (shippingCents / 100).toFixed(2),
+        total: finalTotal.toFixed(2),
       },
       success_url: `${clientUrl}/order-confirmation?session_id={CHECKOUT_SESSION_ID}&order_id=${orderId}`,
       cancel_url: `${clientUrl}/checkout`,
     });
 
-    // 6. Store validated cart in Redis keyed by session.id (24hr TTL)
+    // 7. Store validated cart in Redis keyed by session.id (24hr TTL)
     const cartData = {
       orderId,
       sessionId: session.id,
-      userId: userId || null,
-      customerName: customerName || "Customer",
+      userId: verifiedUid || null,
+      customerName: cleanCustomerName,
       customerEmail: cleanCustomerEmail || session.customer_email || "guest@stride.com",
       shippingInfo: shippingInfo || {},
       items: verifiedItems,
-      subtotal: computedSubtotal,
-      discount: verifiedDiscount,
+      subtotal: subtotalCents / 100,
+      discount: discountCents / 100,
+      shippingCost: shippingCents / 100,
       total: finalTotal,
       createdAt: new Date().toISOString(),
     };
@@ -146,31 +366,47 @@ exports.createCheckoutSession = async (req, res) => {
 exports.handleStripeWebhook = async (req, res) => {
   const sig = req.headers["stripe-signature"];
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+
+  if (!webhookSecret && isProduction) {
+    console.error("[Webhook Error] STRIPE_WEBHOOK_SECRET is not configured in production.");
+    return res.status(503).json({ error: "Webhook verification not configured" });
+  }
 
   let event;
-
   try {
-    if (webhookSecret && sig) {
+    if (webhookSecret) {
+      if (!sig) {
+        return res.status(400).send("Webhook Error: Missing stripe-signature header");
+      }
       event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
     } else {
-      // In local dev without webhook secret, parse raw payload
-      console.warn("[Webhook] Warning: STRIPE_WEBHOOK_SECRET not configured. Parsing raw event directly (development only).");
-      event = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+      console.warn("[Webhook] Dev-only warning: STRIPE_WEBHOOK_SECRET unset; parsing unverified body.");
+      if (Buffer.isBuffer(req.body)) {
+        event = JSON.parse(req.body.toString("utf8"));
+      } else if (typeof req.body === "string") {
+        event = JSON.parse(req.body);
+      } else {
+        event = req.body;
+      }
     }
   } catch (err) {
-    console.error("[Webhook Error] Signature verification failed:", err.message);
+    console.error("[Webhook Error] Signature or payload parsing failed:", err.message);
     return res.status(400).send(`Webhook Error: ${err.message}`);
   }
 
-  // Handle the completed checkout session
-  if (event.type === "checkout.session.completed") {
-    const session = event.data.object;
-    const sessionId = session.id;
+  if (!event || !event.type) {
+    return res.status(400).json({ error: "Malformed webhook event payload" });
+  }
 
-    console.log(`[Webhook] Processing verified payment for Stripe session: ${sessionId}`);
+  if (event.type === "checkout.session.completed") {
+    const session = event.data?.object;
+    const sessionId = session?.id;
+    if (!sessionId) {
+      return res.status(400).json({ error: "Missing session ID in webhook event" });
+    }
 
     try {
-      // 1. Determine orderId and perform idempotency check
       let orderId = session.client_reference_id || session.metadata?.orderId;
       if (!orderId) {
         try {
@@ -187,22 +423,17 @@ exports.handleStripeWebhook = async (req, res) => {
           .maybeSingle();
 
         if (existingOrder) {
-          console.log(`[Webhook] Order already exists (ID: ${existingOrder.id}) for session ${sessionId}. Skipping duplicate.`);
           return res.status(200).json({ received: true, orderId: existingOrder.id });
         }
       }
 
-      // 2. Retrieve authoritative cart data from Redis
       let cartData = null;
       try {
         cartData = await redisService.get(`checkout:session:${sessionId}`);
       } catch (e) {}
 
-      // Fallback: If not in Redis, reconstruct from Stripe session
       if (!cartData) {
-        console.log(`[Webhook] Redis cart data expired or missing for ${sessionId}. Reconstructing from Stripe session...`);
         const lineItemsList = await stripe.checkout.sessions.listLineItems(sessionId, { limit: 50 });
-        
         const reconstructedItems = (lineItemsList.data || []).map((li) => ({
           name: li.description || "Stride Footwear",
           price: (li.amount_total || 0) / 100 / (li.quantity || 1),
@@ -213,72 +444,49 @@ exports.handleStripeWebhook = async (req, res) => {
 
         cartData = {
           sessionId,
-          userId: session.metadata?.userId || session.client_reference_id || null,
+          userId: session.metadata?.userId || null,
           customerName: session.metadata?.customerName || session.customer_details?.name || "Customer",
           customerEmail: session.metadata?.customerEmail || session.customer_details?.email || session.customer_email || "guest@stride.com",
           items: reconstructedItems,
           total: (session.amount_total || 0) / 100,
-          subtotal: (session.amount_total || 0) / 100,
-          discount: Number(session.metadata?.discount || 0),
         };
       }
 
-      // 3. Insert into Supabase Orders table idempotently
       const itemsCount = cartData.items.reduce((sum, item) => sum + (item.quantity || 1), 0);
-      
       const finalOrderId = orderId || cartData.orderId || crypto.randomUUID();
       const cleanEmail = (cartData.customerEmail || session.customer_details?.email || session.customer_email || "guest@stride.com").toLowerCase().trim();
       const cleanName = (cartData.customerName || session.customer_details?.name || "Customer").trim();
+      const authoritativeTotal = Number(((session.amount_total ?? 0) / 100 || cartData.total || 0).toFixed(2));
 
-      const { data: insertedOrder, error: insertError } = await supabaseAdmin
-        .from("orders")
-        .insert([
-          {
-            id: finalOrderId,
-            full_name: cleanName,
-            email: cleanEmail,
-            total_amount: Number(cartData.total) || 0,
-            items_count: itemsCount,
-            items: cartData.items,
-            status: "Processing",
-            is_manual_override: false,
-          },
-        ])
-        .select()
-        .single();
+      const { data: insertedOrder, error: insertError } = await insertOrderIdempotent({
+        id: finalOrderId,
+        stripe_session_id: sessionId,
+        user_id: cartData.userId || session.metadata?.userId || null,
+        full_name: cleanName,
+        email: cleanEmail,
+        total_amount: authoritativeTotal,
+        items_count: itemsCount,
+        items: cartData.items,
+        status: "Processing",
+        is_manual_override: false,
+      });
 
       if (insertError) {
-        console.error("[Webhook] Failed to insert order into DB:", insertError.message);
+        if (insertError.code === "23505") {
+          const { data: concurrentOrder } = await supabaseAdmin
+            .from("orders")
+            .select("id")
+            .eq("id", finalOrderId)
+            .maybeSingle();
+          if (concurrentOrder) {
+            return res.status(200).json({ received: true, orderId: concurrentOrder.id });
+          }
+        }
         throw insertError;
       }
 
-      console.log(`[Webhook] Successfully created order ${insertedOrder.id} for session ${sessionId}`);
+      await decrementOrderStock(cartData.items);
 
-      // 4. Atomic stock decrement using decrement_stock RPC
-      for (const item of cartData.items) {
-        if (item.id && item.size) {
-          const numericSize = parseFloat(item.size);
-          if (!isNaN(numericSize)) {
-            try {
-              const { data: success, error: rpcError } = await supabaseAdmin.rpc("decrement_stock", {
-                p_product_id: String(item.id),
-                p_size: numericSize,
-                p_qty: parseInt(item.quantity, 10) || 1,
-              });
-
-              if (rpcError) {
-                console.warn(`[Webhook] Stock decrement RPC warning for product ${item.id}:`, rpcError.message);
-              } else if (success === false) {
-                console.warn(`[Webhook Low Stock Warning] Product ${item.id} size ${numericSize} has insufficient stock!`);
-              }
-            } catch (stockErr) {
-              console.error(`[Webhook] Stock decrement error for product ${item.id}:`, stockErr.message);
-            }
-          }
-        }
-      }
-
-      // 5. Clean up Redis cache
       try {
         await redisService.del(`checkout:session:${sessionId}`);
       } catch (e) {}
@@ -290,8 +498,7 @@ exports.handleStripeWebhook = async (req, res) => {
     }
   }
 
-  // Acknowledge other event types
-  res.status(200).json({ received: true });
+  return res.status(200).json({ received: true });
 };
 
 /**
@@ -305,14 +512,11 @@ exports.getSessionStatus = async (req, res) => {
   }
 
   const cleanId = String(sessionId).trim();
-  const isStripeSession = /^cs_[a-zA-Z0-9_]{10,120}$/.test(cleanId);
-
-  if (!isStripeSession) {
+  if (!/^cs_[a-zA-Z0-9_]{10,120}$/.test(cleanId)) {
     return res.status(400).json({ error: "Invalid Stripe session ID format" });
   }
 
   try {
-    // Verify the Stripe session first (prevents untrusted order_id IDOR lookups)
     let session = null;
     try {
       session = await stripe.checkout.sessions.retrieve(cleanId, {
@@ -338,7 +542,6 @@ exports.getSessionStatus = async (req, res) => {
       } catch (e) {}
     }
 
-    // Look for completed order in Supabase using verified Stripe orderId
     if (orderId) {
       const { data: order } = await supabaseAdmin
         .from("orders")
@@ -350,150 +553,134 @@ exports.getSessionStatus = async (req, res) => {
         return res.status(200).json({
           paid: true,
           status: "confirmed",
-          order,
+          order: sanitizeOrderForViewer(order, req.user),
         });
       }
     }
 
-    // If paid in Stripe but webhook hasn't written to DB yet, finalize idempotently
-    console.log(`[SessionStatus Self-Heal] Finalizing paid order directly for session: ${cleanId}`);
+    let cartData = null;
+    try {
+      cartData = await redisService.get(`checkout:session:${cleanId}`);
+    } catch (e) {}
 
-        // Try to retrieve authoritative cart from Redis
-        let cartData = null;
-        try {
-          cartData = await redisService.get(`checkout:session:${cleanId}`);
-        } catch (e) {}
+    if (!cartData || !Array.isArray(cartData.items) || cartData.items.length === 0) {
+      const rawLineItems = session.line_items?.data || [];
+      const reconstructedItems = rawLineItems.map((li) => {
+        const unitPrice = (li.amount_total || 0) / 100 / (li.quantity || 1);
+        let size = "Standard";
+        let color = "Default";
+        let brand = "Stride";
 
-        // Fallback: Reconstruct items from Stripe session
-        if (!cartData || !cartData.items || cartData.items.length === 0) {
-          const rawLineItems = session.line_items?.data || [];
-          const reconstructedItems = rawLineItems.map((li) => {
-            const unitPrice = (li.amount_total || 0) / 100 / (li.quantity || 1);
-            let size = "Standard";
-            let color = "Default";
-            let brand = "Stride";
-
-            if (li.description) {
-              const sizeMatch = li.description.match(/Size:\s*([^|]+)/i);
-              const colorMatch = li.description.match(/Color:\s*([^|]+)/i);
-              const brandMatch = li.description.match(/Brand:\s*([^|]+)/i);
-              if (sizeMatch) size = sizeMatch[1].trim();
-              if (colorMatch) color = colorMatch[1].trim();
-              if (brandMatch) brand = brandMatch[1].trim();
-            }
-
-            return {
-              name: li.description || "Stride Footwear",
-              brand,
-              price: unitPrice,
-              quantity: li.quantity || 1,
-              size,
-              color,
-            };
-          });
-
-          const totalPaid = Number(session.metadata?.total) || (session.amount_total || 0) / 100;
-          const discountAmt = Number(session.metadata?.discount || 0);
-
-          cartData = {
-            sessionId: cleanId,
-            userId: session.metadata?.userId || session.client_reference_id || null,
-            customerName:
-              session.metadata?.customerName ||
-              session.customer_details?.name ||
-              "Customer",
-            customerEmail:
-              session.metadata?.customerEmail ||
-              session.customer_details?.email ||
-              session.customer_email ||
-              "customer@stride.com",
-            items: reconstructedItems,
-            total: totalPaid,
-            subtotal: totalPaid + discountAmt,
-            discount: discountAmt,
-          };
+        if (li.description) {
+          const sizeMatch = li.description.match(/Size:\s*([^|]+)/i);
+          const colorMatch = li.description.match(/Color:\s*([^|]+)/i);
+          const brandMatch = li.description.match(/Brand:\s*([^|]+)/i);
+          if (sizeMatch) size = sizeMatch[1].trim();
+          if (colorMatch) color = colorMatch[1].trim();
+          if (brandMatch) brand = brandMatch[1].trim();
         }
 
-        const itemsCount = cartData.items.reduce(
-          (sum, item) => sum + (item.quantity || 1),
-          0
-        );
+        return {
+          name: li.description || "Stride Footwear",
+          brand,
+          price: unitPrice,
+          quantity: li.quantity || 1,
+          size,
+          color,
+        };
+      });
 
-        if (!orderId) {
-          orderId = session.client_reference_id || session.metadata?.orderId || cartData.orderId || crypto.randomUUID();
-        }
+      const authoritativeTotal = (session.amount_total || 0) / 100;
+      cartData = {
+        sessionId: cleanId,
+        userId: session.metadata?.userId || null,
+        customerName: session.metadata?.customerName || session.customer_details?.name || "Customer",
+        customerEmail:
+          session.metadata?.customerEmail ||
+          session.customer_details?.email ||
+          session.customer_email ||
+          "customer@stride.com",
+        items: reconstructedItems,
+        total: authoritativeTotal,
+      };
+    }
 
-        // Check if order was created concurrently
-        const { data: existingOrder } = await supabaseAdmin
-          .from("orders")
-          .select("*")
-          .eq("id", orderId)
-          .maybeSingle();
+    const itemsCount = cartData.items.reduce((sum, item) => sum + (item.quantity || 1), 0);
+    if (!orderId) {
+      orderId = session.client_reference_id || session.metadata?.orderId || cartData.orderId || crypto.randomUUID();
+    }
 
-        if (existingOrder) {
-          return res.status(200).json({
-            paid: true,
-            status: "confirmed",
-            order: existingOrder,
-          });
-        }
+    const { data: existingOrder } = await supabaseAdmin
+      .from("orders")
+      .select("*")
+      .eq("id", orderId)
+      .maybeSingle();
 
-        const cleanEmail = (cartData.customerEmail || session.customer_details?.email || session.customer_email || "customer@stride.com").toLowerCase().trim();
-        const cleanName = (cartData.customerName || session.customer_details?.name || "Customer").trim();
+    if (existingOrder) {
+      return res.status(200).json({
+        paid: true,
+        status: "confirmed",
+        order: sanitizeOrderForViewer(existingOrder, req.user),
+      });
+    }
 
-        // Insert into Supabase Orders table idempotently using only valid columns
-        const { data: insertedOrder, error: insertError } = await supabaseAdmin
-          .from("orders")
-          .insert([
-            {
-              id: orderId,
-              full_name: cleanName,
-              email: cleanEmail,
-              total_amount: Number(cartData.total) || 0,
-              items_count: itemsCount,
-              items: cartData.items,
-              status: "Confirmed",
-              is_manual_override: false,
-            },
-          ])
-          .select()
-          .single();
+    const cleanEmail = (
+      cartData.customerEmail ||
+      session.customer_details?.email ||
+      session.customer_email ||
+      "customer@stride.com"
+    )
+      .toLowerCase()
+      .trim();
+    const cleanName = (cartData.customerName || session.customer_details?.name || "Customer").trim();
+    const authoritativeTotal = Number(((session.amount_total ?? 0) / 100 || cartData.total || 0).toFixed(2));
 
-        if (!insertError && insertedOrder) {
-          // Decrement stock atomically
-          for (const item of cartData.items) {
-            if (item.id && item.size) {
-              const numericSize = parseFloat(item.size);
-              if (!isNaN(numericSize)) {
-                try {
-                  await supabaseAdmin.rpc("decrement_stock", {
-                    p_product_id: String(item.id),
-                    p_size: numericSize,
-                    p_qty: parseInt(item.quantity, 10) || 1,
-                  });
-                } catch (stockErr) {
-                  console.warn("[SessionStatus] Stock decrement warning:", stockErr.message);
-                }
-              }
-            }
-          }
+    const { data: insertedOrder, error: insertError } = await insertOrderIdempotent({
+      id: orderId,
+      stripe_session_id: cleanId,
+      user_id: cartData.userId || session.metadata?.userId || null,
+      full_name: cleanName,
+      email: cleanEmail,
+      total_amount: authoritativeTotal,
+      items_count: itemsCount,
+      items: cartData.items,
+      status: "Processing",
+      is_manual_override: false,
+    });
 
-          // Clean up Redis key
-          try {
-            await redisService.del(`checkout:session:${cleanId}`);
-          } catch (e) {}
+    if (insertError?.code === "23505") {
+      const { data: concurrentOrder } = await supabaseAdmin
+        .from("orders")
+        .select("*")
+        .eq("id", orderId)
+        .maybeSingle();
+      if (concurrentOrder) {
+        return res.status(200).json({
+          paid: true,
+          status: "confirmed",
+          order: sanitizeOrderForViewer(concurrentOrder, req.user),
+        });
+      }
+    }
 
-          return res.status(200).json({
-            paid: true,
-            status: "confirmed",
-            order: insertedOrder,
-          });
-        }
+    if (!insertError && insertedOrder) {
+      await decrementOrderStock(cartData.items);
+
+      try {
+        await redisService.del(`checkout:session:${cleanId}`);
+      } catch (e) {}
+
+      return res.status(200).json({
+        paid: true,
+        status: "confirmed",
+        order: sanitizeOrderForViewer(insertedOrder, req.user),
+      });
+    }
 
     return res.status(404).json({ error: "Order session not found" });
   } catch (err) {
     console.error("[SessionStatus] Error checking session status:", err.message);
-    res.status(500).json({ error: "Failed to retrieve order status" });
+    return res.status(500).json({ error: "Failed to retrieve order status" });
   }
 };
 
@@ -502,15 +689,50 @@ exports.getSessionStatus = async (req, res) => {
  */
 exports.getMyOrders = async (req, res) => {
   try {
-    const cleanEmail = (req.user?.email || "").trim().toLowerCase();
-    if (!cleanEmail) {
+    const uid = req.user?.uid;
+    const verifiedEmail = req.user?.email_verified === true
+      ? (req.user?.email || "").trim().toLowerCase()
+      : "";
+
+    if (!uid && !verifiedEmail) {
       return res.status(200).json({ success: true, orders: [] });
+    }
+
+    if (uid && verifiedEmail) {
+      const resWithUid = await supabaseAdmin
+        .from("orders")
+        .select("*")
+        .or(`user_id.eq.${uid},email.ilike.${verifiedEmail}`)
+        .order("created_at", { ascending: false });
+
+      if (!resWithUid.error) {
+        return res.status(200).json({ success: true, orders: resWithUid.data || [] });
+      }
+      if (resWithUid.error.code !== "42703") {
+        throw resWithUid.error;
+      }
+    }
+
+    if (uid && !verifiedEmail) {
+      const resUidOnly = await supabaseAdmin
+        .from("orders")
+        .select("*")
+        .eq("user_id", uid)
+        .order("created_at", { ascending: false });
+
+      if (resUidOnly.error) {
+        if (resUidOnly.error.code === "42703") {
+          return res.status(200).json({ success: true, orders: [] });
+        }
+        throw resUidOnly.error;
+      }
+      return res.status(200).json({ success: true, orders: resUidOnly.data || [] });
     }
 
     const { data, error } = await supabaseAdmin
       .from("orders")
       .select("*")
-      .ilike("email", cleanEmail)
+      .ilike("email", verifiedEmail)
       .order("created_at", { ascending: false });
 
     if (error) throw error;

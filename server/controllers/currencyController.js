@@ -1,6 +1,15 @@
 // server/controllers/currencyController.js
+const net = require("net");
 const redisService = require("../services/redisService");
-const { sendError } = require("../utils/safeError");
+
+function isPrivateOrLocalIp(ip) {
+  if (!ip) return true;
+  if (ip === "::1" || ip === "127.0.0.1" || ip.startsWith("::ffff:127.")) return true;
+  if (ip.startsWith("10.") || ip.startsWith("192.168.") || ip.startsWith("169.254.")) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) return true;
+  if (/^(fc|fd|fe80)/i.test(ip)) return true;
+  return false;
+}
 
 exports.getExchangeRate = async (req, res) => {
   const { target } = req.query;
@@ -46,13 +55,17 @@ exports.getExchangeRate = async (req, res) => {
 
 exports.detectIp = async (req, res) => {
   try {
-    const { ip: queryIp } = req.query;
-    let clientIp = queryIp || req.headers["x-forwarded-for"] || req.socket.remoteAddress || "8.8.8.8";
-    if (typeof clientIp === 'string' && clientIp.includes(',')) clientIp = clientIp.split(',')[0].trim();
-    
-    // Normalize localhost
-    const isLocal = !clientIp || clientIp === "::1" || clientIp === "127.0.0.1" || clientIp.includes("::ffff:127.0.0.1");
-    const cacheKey = `ip:geo:${isLocal ? "local" : clientIp}`;
+    const rawForwarded = typeof req.headers["x-forwarded-for"] === "string"
+      ? req.headers["x-forwarded-for"].split(",")[0].trim()
+      : "";
+    let candidateIp = String(rawForwarded || req.ip || req.socket?.remoteAddress || "").trim();
+    if (candidateIp.startsWith("::ffff:")) {
+      candidateIp = candidateIp.slice(7);
+    }
+
+    const isValidIp = net.isIP(candidateIp) !== 0;
+    const isLocal = !isValidIp || isPrivateOrLocalIp(candidateIp);
+    const cacheKey = `ip:geo:${isLocal ? "local" : candidateIp}`;
 
     // 1. Try Redis cache first
     const cachedGeo = await redisService.get(cacheKey);
@@ -61,8 +74,7 @@ exports.detectIp = async (req, res) => {
     }
     
     try {
-      const encodedIp = encodeURIComponent(clientIp);
-      const url = isLocal ? "https://ipapi.co/json/" : `https://ipapi.co/${encodedIp}/json/`;
+      const url = isLocal ? "https://ipapi.co/json/" : `https://ipapi.co/${encodeURIComponent(candidateIp)}/json/`;
       
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3000);

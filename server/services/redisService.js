@@ -1,19 +1,35 @@
 const Redis = require("ioredis");
 
+const MAX_MEMORY_CACHE_SIZE = 500;
+
 class RedisService {
   constructor() {
     this.client = null;
     this.isConnected = false;
-    // In-memory fallback cache for environments without a live Redis instance (e.g., Vercel serverless)
+    // Bounded in-memory fallback cache for environments without a live Redis instance (e.g., Vercel serverless)
     this.memoryCache = new Map();
     this.init();
+  }
+
+  _pruneMemoryCache() {
+    const now = Date.now();
+    for (const [k, entry] of this.memoryCache.entries()) {
+      if (entry.expiry && now > entry.expiry) {
+        this.memoryCache.delete(k);
+      }
+    }
+    while (this.memoryCache.size >= MAX_MEMORY_CACHE_SIZE) {
+      const oldestKey = this.memoryCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.memoryCache.delete(oldestKey);
+    }
   }
 
   init() {
     const redisUrl = process.env.REDIS_URL;
 
     // If no REDIS_URL is provided, or if in production with a default localhost URL, use in-memory cache directly
-    const isProduction = process.env.NODE_ENV === "production";
+    const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
     const isLocalhost = !redisUrl || redisUrl.includes("localhost") || redisUrl.includes("127.0.0.1");
 
     if (isProduction && isLocalhost) {
@@ -100,7 +116,13 @@ class RedisService {
   async set(key, value, ttlSeconds = 3600) {
     const expiry = ttlSeconds > 0 ? Date.now() + ttlSeconds * 1000 : null;
 
-    // Always store in memory cache
+    if (!this.memoryCache.has(key) && this.memoryCache.size >= MAX_MEMORY_CACHE_SIZE) {
+      this._pruneMemoryCache();
+    } else if (this.memoryCache.has(key)) {
+      this.memoryCache.delete(key);
+    }
+
+    // Always store in bounded memory cache
     this.memoryCache.set(key, { value, expiry });
 
     // Also store in Redis if connected

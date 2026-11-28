@@ -19,10 +19,20 @@ const currencyRoutes = require("./routes/currencyRoutes");
 const aiRoutes = require("./routes/aiRoutes");
 const productRoutes = require("./routes/productRoutes");
 const adminRoutes = require("./routes/adminRoutes");
+const offerRoutes = require("./routes/offerRoutes");
 const sitemapRoutes = require("./routes/sitemapRoutes");
 const paymentController = require("./controllers/paymentController");
 
 const app = express();
+app.set("trust proxy", 1);
+
+// Basic API security headers
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  next();
+});
 
 // Strict CORS allowlist
 const allowedOrigins = (
@@ -69,7 +79,8 @@ app.use("/api/currency", currencyRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/admin", adminRoutes);
-app.use("/sitemap.xml", sitemapRoutes);
+app.use("/api/offers", offerRoutes);
+app.use("/sitemap.xml", globalApiLimiter, sitemapRoutes);
 
 // HTML escaping helper for email / contact form
 const escapeHtml = (str) => {
@@ -117,9 +128,10 @@ app.post("/api/contact", submissionLimiter, async (req, res) => {
   const safeMessage = escapeHtml(String(message).trim().slice(0, 2000));
 
   try {
+    const contactReceiver = process.env.CONTACT_RECEIVER_EMAIL || "hs58200d@gmail.com";
     const { error } = await resend.emails.send({
       from: "Stride Support <onboarding@resend.dev>",
-      to: ["hs58200d@gmail.com"],
+      to: [contactReceiver],
       subject: `New Contact Submission from ${safeName}`,
       html: `
         <h2>New Stride Contact Submission</h2>
@@ -185,15 +197,17 @@ app.get("/api/health", async (req, res) => {
 
 // Authenticated Cloudinary Image Deletion
 app.post("/api/images/delete", requireAuth, async (req, res) => {
-  const { public_id } = req.body;
-  if (!public_id) {
-    return res.status(400).json({ error: "public_id is required" });
+  const rawPublicId = req.body?.public_id;
+  if (!rawPublicId || typeof rawPublicId !== "string" || rawPublicId.includes("..")) {
+    return res.status(400).json({ error: "Valid public_id is required" });
   }
+  const public_id = rawPublicId.trim();
 
   const isAdmin = req.user && req.user.role === "admin";
   const isOwnAvatar =
     req.user &&
-    (public_id.startsWith(`stride/avatars/${req.user.uid}`) ||
+    (public_id.startsWith(`stride/avatars/${req.user.uid}/`) ||
+      public_id.startsWith(`stride/avatars/${req.user.uid}`) ||
       public_id.startsWith(`avatars/${req.user.uid}`));
 
   if (!isAdmin && !isOwnAvatar) {
@@ -213,7 +227,23 @@ app.get("/", (req, res) => {
   res.send("Stride Server Running...");
 });
 
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Stride Server running on http://localhost:${PORT}`);
+// Safe JSON error handler (prevents Express HTML stack trace responses on CORS/malformed JSON)
+app.use((err, req, res, _next) => {
+  if (err?.message === "Blocked by CORS policy") {
+    return res.status(403).json({ error: "Blocked by CORS policy" });
+  }
+  const status = err?.status || err?.statusCode || 500;
+  console.error("[Express Error Handler]:", err?.message || err);
+  return res.status(status).json({
+    error: status >= 500 ? "Internal server error" : (err?.message || "Request error"),
+  });
 });
+
+const PORT = process.env.PORT || 5000;
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Stride Server running on http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;

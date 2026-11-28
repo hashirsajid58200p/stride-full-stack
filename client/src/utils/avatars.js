@@ -2,10 +2,8 @@
  * Canonical Cloudinary CDN URLs for Stride character avatars (`stride/avatars/`).
  */
 export const MALE_AVATARS = [
-  "https://res.cloudinary.com/dwagwbklz/image/upload/v1795769959/stride/avatars/male_01.jpg",
-  "https://res.cloudinary.com/dwagwbklz/image/upload/v1795769962/stride/avatars/male_02.jpg",
-  "https://res.cloudinary.com/dwagwbklz/image/upload/v1795769965/stride/avatars/male_03.jpg",
   "https://res.cloudinary.com/dwagwbklz/image/upload/v1795769998/stride/avatars/male_04.jpg",
+  "https://res.cloudinary.com/dwagwbklz/image/upload/v1773050453/stride/profiles/FSociety_wjjqjq.png",
 ];
 
 export const FEMALE_AVATARS = [

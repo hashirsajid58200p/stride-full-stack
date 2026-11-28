@@ -1,4 +1,3 @@
-import React from "react";
 import styles from "./ProfileLoader.module.css";
 
 export default function ProfileLoader({ isVisible = true, isSmall = false, isFullPage = false }) {

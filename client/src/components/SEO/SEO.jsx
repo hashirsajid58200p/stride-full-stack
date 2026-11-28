@@ -1,11 +1,10 @@
-import React from "react";
 import { Helmet } from "react-helmet-async";
 
 const SITE_NAME = "Stride";
 const DEFAULT_TITLE = "Stride | Premium Athletic & Lifestyle Footwear";
 const DEFAULT_DESCRIPTION =
   "Discover premium athletic performance shoes, lifestyle sneakers, and streetwear footwear at Stride. Fast shipping, easy returns, and exclusive drops.";
-const DEFAULT_IMAGE = "https://stride-full-stack.vercel.app/og-image.jpg";
+const DEFAULT_IMAGE = "https://stride-full-stack.vercel.app/images/logos/stride_logo_dark.png";
 const BASE_URL = "https://stride-full-stack.vercel.app";
 
 const SEO = ({

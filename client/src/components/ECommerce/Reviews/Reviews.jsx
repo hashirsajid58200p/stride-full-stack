@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { getApiUrl } from "../../../utils/apiConfig";
 import { getAdminTestConfig } from "../../../utils/testConfig";
+import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
 import styles from "./Reviews.module.css";
 
 const EMOJIS = ["🔥", "👟", "😍", "💯", "⭐", "👌", "👍", "😎", "✨", "🏃‍♂️"];
@@ -49,7 +50,9 @@ const ReviewAvatar = ({ src, alt }) => {
         </div>
       )}
       <img
-        src={src}
+        src={optimizeCloudinaryUrl(src, 160)}
+        loading="lazy"
+        decoding="async"
         alt={alt}
         style={{
           opacity: loaded ? 1 : 0,
@@ -89,7 +92,7 @@ export default function Reviews({ productId, onRatingUpdate }) {
   const textareaRef = useRef(null);
 
   // 1. Fetch Reviews
-  const fetchAndRenderReviews = async () => {
+  const fetchAndRenderReviews = useCallback(async () => {
     if (!productId) return;
     setIsLoading(true);
     setFetchError(null);
@@ -122,20 +125,20 @@ export default function Reviews({ productId, onRatingUpdate }) {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [productId, onRatingUpdate]);
 
   useEffect(() => {
-    fetchAndRenderReviews();
+    const t = setTimeout(fetchAndRenderReviews, 0);
 
-    // Check auth status continuously
     const handleAuth = () => {
       setUserRole(localStorage.getItem("userRole"));
     };
     window.addEventListener("firebaseInitialized", handleAuth);
-    return () => window.removeEventListener("firebaseInitialized", handleAuth);
-  }, [productId]);
-
-  // 2. Click outside logic for Emoji Picker
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("firebaseInitialized", handleAuth);
+    };
+  }, [fetchAndRenderReviews]);
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (

@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect } from "react";
+import { getApiUrl } from "../utils/apiConfig";
 
 const OfferContext = createContext();
 
@@ -7,16 +8,23 @@ export function OfferProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   const fetchFlashSales = async () => {
-    if (!window.supabase) return;
     try {
-      const { data, error } = await window.supabase
-        .from("offers")
-        .select("*")
-        .eq("type", "flash_sale")
-        .eq("status", "Active");
-      
-      if (error) throw error;
-      setFlashSales(data || []);
+      const res = await fetch(getApiUrl("/api/offers/flash-sales"));
+      if (res.ok) {
+        const json = await res.json();
+        setFlashSales(Array.isArray(json.flashSales) ? json.flashSales : []);
+        return;
+      }
+
+      if (window.supabase) {
+        const { data, error } = await window.supabase
+          .from("offers")
+          .select("id, type, target_product_id, discount_percentage, valid_until, status")
+          .eq("type", "flash_sale")
+          .eq("status", "Active");
+        if (error) throw error;
+        setFlashSales(data || []);
+      }
     } catch (err) {
       console.error("Error fetching flash sales:", err);
     } finally {
@@ -25,13 +33,8 @@ export function OfferProvider({ children }) {
   };
 
   useEffect(() => {
-    if (window.supabase) {
-      fetchFlashSales();
-    } else {
-      const handleSupabase = () => fetchFlashSales();
-      window.addEventListener("supabaseInitialized", handleSupabase);
-      return () => window.removeEventListener("supabaseInitialized", handleSupabase);
-    }
+    const t = setTimeout(fetchFlashSales, 0);
+    return () => clearTimeout(t);
   }, []);
 
   const getDiscountedPrice = (product) => {

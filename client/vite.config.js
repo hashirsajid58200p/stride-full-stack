@@ -7,4 +7,17 @@ export default defineConfig({
   server: {
     host: true,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('firebase')) return 'vendor-firebase';
+          if (id.includes('@supabase')) return 'vendor-supabase';
+          if (id.includes('aptus-ai-chatbot-widget') || id.includes('styled-components') || id.includes('react-icons')) return 'vendor-chatbot';
+          if (id.includes('react-dom') || id.includes('react-router') || id.includes('/react/')) return 'vendor-react';
+        },
+      },
+    },
+  },
 })

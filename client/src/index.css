@@ -75,12 +75,20 @@ h1, h2, h3, h4, h5, h6 {
   font-family: var(--font-heading);
 }
 
-/* Global smooth transition for the theme switch */
-*,
-*::before,
-*::after {
-  transition-property: background-color, border-color, color, fill, stroke;
-  transition-duration: 0.5s;
+/* Scoped smooth transition for theme switching without universal * layout/paint overhead */
+body,
+header,
+footer,
+main,
+nav,
+section,
+aside,
+button,
+input,
+select,
+textarea {
+  transition-property: background-color, border-color, color;
+  transition-duration: 0.35s;
   transition-timing-function: ease;
 }
 

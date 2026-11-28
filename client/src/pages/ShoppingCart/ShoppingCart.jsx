@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useCart } from "../../context/CartContext";
 import Coupon from "../../components/ECommerce/Coupon";
@@ -7,9 +7,10 @@ import SkeletonAnimation from "../../components/UI/SkeletonAnimation";
 import SEO from "../../components/SEO/SEO";
 import styles from "./ShoppingCart.module.css";
 import { useCurrency } from "../../context/CurrencyContext";
+import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 
 export default function ShoppingCart() {
-  const { currency, rate, symbol } = useCurrency();
+  useCurrency();
   const { cartItems, setCartItems, discount, setDiscount } = useCart();
   const [recommendations, setRecommendations] = useState([]);
   const [loadingRecs, setLoadingRecs] = useState(false);
@@ -62,8 +63,8 @@ export default function ShoppingCart() {
         // Fetch a larger pool of products to allow richer scoring
         const { data, error } = await window.supabase
           .from("products")
-          .select("*, reviews(rating)")
-          .limit(50);
+          .select("id, brand, name, price, tags, main_image_url, created_at, reviews(rating)")
+          .limit(30);
 
         if (error) throw error;
 
@@ -203,7 +204,7 @@ export default function ShoppingCart() {
                     className={styles["cart-page-item"]}
                   >
                     <div className={styles["col-product-wrap"]}>
-                      <img src={item.img} alt={item.name} />
+                      <img src={optimizeCloudinaryUrl(item.img, 240)} alt={item.name} loading="lazy" decoding="async" />
                       <div className={styles["product-info"]}>
                         <p className={styles["product-brand-tag"]}>
                           {item.brand}

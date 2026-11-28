@@ -157,38 +157,3 @@ resource "aws_lb_listener_rule" "api_rule_http" {
     }
   }
 }
-
-# Listener Rule: Forward /socket.io/* to backend target group with sticky sessions
-resource "aws_lb_listener_rule" "socket_rule_https" {
-  count        = var.certificate_arn != "" ? 1 : 0
-  listener_arn = aws_lb_listener.https[0].arn
-  priority     = 20
-
-  action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.server.arn
-  }
-
-  condition {
-    path_pattern {
-      values = ["/socket.io/*"]
-    }
-  }
-}
-
-resource "aws_lb_listener_rule" "socket_rule_http" {
-  count        = var.certificate_arn == "" ? 1 : 0
-  listener_arn = aws_lb_listener.http.arn
-  priority     = 20
-
-  action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.server.arn
-  }
-
-  condition {
-    path_pattern {
-      values = ["/socket.io/*"]
-    }
-  }
-}

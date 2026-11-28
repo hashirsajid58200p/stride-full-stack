@@ -1,4 +1,3 @@
-import React from 'react';
 import styles from './CustomCheckbox.module.css';
 
 const CustomCheckbox = ({ label, checked, onChange, id, className = "" }) => {

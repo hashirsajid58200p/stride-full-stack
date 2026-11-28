@@ -75,6 +75,17 @@ const submissionLimiter = rateLimit({
   message: { error: "Form submission rate limit reached. Please try again in a minute." },
 });
 
+// Auth Verification Limiter: 30 requests per 15 minutes
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyGenerator: customKeyGenerator,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: "Too many authentication attempts. Please try again later." },
+});
+
 module.exports = {
   globalApiLimiter,
   checkoutLimiter,
@@ -82,4 +93,5 @@ module.exports = {
   aiImageLimiter,
   semanticSearchLimiter,
   submissionLimiter,
+  authLimiter,
 };

@@ -3,11 +3,12 @@ const express = require("express");
 const router = express.Router();
 const paymentController = require("../controllers/paymentController");
 const { checkoutLimiter } = require("../middleware/rateLimiters");
-const { requireAuth } = require("../middleware/auth");
+const { requireAuth, optionalAuth } = require("../middleware/auth");
 
-// Create checkout session with rate limiting and server-side price validation
+// Create checkout session with optional auth UID binding, rate limiting, and server-side price/stock validation
 router.post(
   "/create-checkout-session",
+  optionalAuth,
   checkoutLimiter,
   paymentController.createCheckoutSession
 );
@@ -19,16 +20,12 @@ router.get(
   paymentController.getMyOrders
 );
 
-// Get authoritative order / session confirmation status
+// Get authoritative order / session confirmation status (rate-limited, PII masked unless authenticated owner/admin)
 router.get(
   "/session/:sessionId",
+  optionalAuth,
+  checkoutLimiter,
   paymentController.getSessionStatus
-);
-
-// Stripe webhook
-router.post(
-  "/webhook",
-  paymentController.handleStripeWebhook
 );
 
 module.exports = router;
