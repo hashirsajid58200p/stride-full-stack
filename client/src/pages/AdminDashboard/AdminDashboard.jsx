@@ -18,6 +18,7 @@ import { printOrderInvoice } from "../../utils/orderExportUtils";
 import { applyTheme } from "../../utils/theme";
 import { getAdminTestConfig } from "../../utils/testConfig";
 import SEO from "../../components/SEO/SEO";
+import { DEFAULT_AVATAR, resolveAvatarUrl, clearCachedActiveAvatar } from "../../utils/avatars";
 
 
 // We rely on the globally loaded Chart.js script from index.html
@@ -324,7 +325,7 @@ export default function AdminDashboard() {
             }
           }
 
-          let activeAvatarUrl = extraData.avatarUrl || currentUser.photoURL || null;
+          let activeAvatarUrl = resolveAvatarUrl(extraData.avatarUrl || currentUser.photoURL || null);
 
           setDbUser({
             fullName:
@@ -662,6 +663,7 @@ export default function AdminDashboard() {
     signOut(window.auth).then(() => {
       localStorage.removeItem("userRole");
       localStorage.removeItem("stride_admin_test_config");
+      clearCachedActiveAvatar();
       window.dispatchEvent(new Event("stride_config_updated"));
       if (window.showToast)
         window.showToast("Logged out successfully!", "success");
@@ -676,6 +678,7 @@ export default function AdminDashboard() {
       localStorage.removeItem(`stride_profile_${user.uid}`);
       // Remove any admin specific local storage if any
       localStorage.removeItem("stride_admin_test_config");
+      clearCachedActiveAvatar();
       
       const { deleteUser } = await import("firebase/auth");
       await deleteUser(user);
@@ -1905,6 +1908,11 @@ export default function AdminDashboard() {
                         <img
                           src={dbUser.avatarUrl}
                           alt="Avatar"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = DEFAULT_AVATAR;
+                          }}
                           style={{
                             width: "100%",
                             height: "100%",

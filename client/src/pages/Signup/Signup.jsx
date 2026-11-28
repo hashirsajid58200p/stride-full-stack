@@ -10,7 +10,7 @@ import styles from "./Signup.module.css";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import CustomSelect from "../../components/UI/CustomSelect/CustomSelect";
 import SEO from "../../components/SEO/SEO";
-import { MALE_AVATARS, FEMALE_AVATARS } from "../../utils/avatars";
+import { MALE_AVATARS, FEMALE_AVATARS, toAuthAvatarUrl } from "../../utils/avatars";
 
 export default function Signup() {
   const navigate = useNavigate();
@@ -84,7 +84,7 @@ export default function Signup() {
       // 3. Attach Full Name & Avatar
       await updateProfile(user, {
         displayName: formData.fullName,
-        photoURL: selectedAvatar,
+        photoURL: toAuthAvatarUrl(selectedAvatar),
       });
 
       // 3. Write default role to RTDB

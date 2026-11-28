@@ -352,7 +352,7 @@ exports.deleteProduct = async (req, res) => {
       console.log(`[Admin Delete Product] Removing ${publicIds.length} Cloudinary assets for product ${id}:`, publicIds);
       for (const pid of publicIds) {
         try {
-          await cloudinary.uploader.destroy(pid);
+          await cloudinary.uploader.destroy(pid, { invalidate: true });
         } catch (cErr) {
           console.warn(`[Admin Delete Product] Cloudinary destroy failed for ${pid}:`, cErr.message);
         }

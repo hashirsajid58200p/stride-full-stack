@@ -9,7 +9,7 @@ import {
   GoogleAuthProvider 
 } from "firebase/auth";
 import { getApiUrl } from "../../../utils/apiConfig";
-import { ALL_AVATARS, DEFAULT_AVATAR } from "../../../utils/avatars";
+import { ALL_AVATARS, DEFAULT_AVATAR, resolveAvatarUrl, toAuthAvatarUrl, writeCachedActiveAvatar } from "../../../utils/avatars";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
 import { auth } from "../../../firebaseConfig";
 import ProfileLoader from "../../UI/ProfileLoader";
@@ -36,6 +36,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
     e.preventDefault();
     try {
       await updateProfile(user, { displayName: dbUser.fullName });
+      await user.getIdToken(true);
       const extraData = {
         phone: dbUser.phone,
         address: dbUser.address,
@@ -43,6 +44,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
         avatarUrl: dbUser.avatarUrl,
       };
       localStorage.setItem(`stride_profile_${user.uid}`, JSON.stringify(extraData));
+      writeCachedActiveAvatar(user.uid, dbUser.avatarUrl, dbUser.fullName);
       if (window.showToast) window.showToast("Personal Information Saved Successfully!", "success");
     } catch {
       if (window.showToast) window.showToast("Error saving profile data.", "error");
@@ -124,10 +126,12 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
       const data = await res.json();
       if (data.secure_url) {
         await updateProfile(user, { photoURL: data.secure_url });
+        await user.getIdToken(true);
         if (existingUrl) await deleteOldImageFromCloudinary(existingUrl);
         setDbUser((prev) => ({ ...prev, avatarUrl: data.secure_url }));
         const extraData = { ...dbUser, avatarUrl: data.secure_url };
         localStorage.setItem(`stride_profile_${user.uid}`, JSON.stringify(extraData));
+        writeCachedActiveAvatar(user.uid, data.secure_url, dbUser.fullName);
         if (window.showToast) window.showToast("Profile image updated!", "success");
       }
     } catch { if (window.showToast) window.showToast("Upload failed.", "error"); }
@@ -138,10 +142,12 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
     const existingUrl = dbUser.avatarUrl;
     try {
       await updateProfile(user, { photoURL: "" });
+      await user.getIdToken(true);
       if (existingUrl) await deleteOldImageFromCloudinary(existingUrl);
       setDbUser((prev) => ({ ...prev, avatarUrl: null }));
       const extraData = { ...dbUser, avatarUrl: "" };
       localStorage.setItem(`stride_profile_${user.uid}`, JSON.stringify(extraData));
+      writeCachedActiveAvatar(user.uid, null, dbUser.fullName);
       if (window.showToast) window.showToast("Profile image removed.", "success");
     } catch { if (window.showToast) window.showToast("Failed to remove image.", "error"); }
   };
@@ -150,7 +156,8 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
     setIsUploading(true);
     const existingUrl = dbUser.avatarUrl;
     try {
-      await updateProfile(user, { photoURL: avatarUrl });
+      await updateProfile(user, { photoURL: toAuthAvatarUrl(avatarUrl) });
+      await user.getIdToken(true);
       if (existingUrl) await deleteOldImageFromCloudinary(existingUrl);
       setDbUser((prev) => ({ ...prev, avatarUrl: avatarUrl }));
       const extraData = { ...dbUser, avatarUrl: avatarUrl };
@@ -158,6 +165,7 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
         `stride_profile_${user.uid}`,
         JSON.stringify(extraData),
       );
+      writeCachedActiveAvatar(user.uid, avatarUrl, dbUser.fullName);
       if (window.showToast)
         window.showToast("Avatar updated successfully!", "success");
     } catch {
@@ -180,7 +188,15 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
         <div className={styles.profilePreviewWrapper}>
           <div className={styles.profilePreview}>
             {dbUser.avatarUrl ? (
-              <img src={optimizeCloudinaryUrl(dbUser.avatarUrl, 300)} alt="Avatar" />
+              <img
+                src={optimizeCloudinaryUrl(resolveAvatarUrl(dbUser.avatarUrl), 300)}
+                alt="Avatar"
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = DEFAULT_AVATAR;
+                }}
+              />
             ) : (
               initials
             )}

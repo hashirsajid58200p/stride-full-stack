@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { getApiUrl } from "../../../utils/apiConfig";
 import { getAdminTestConfig } from "../../../utils/testConfig";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
+import { DEFAULT_AVATAR, resolveAvatarUrl } from "../../../utils/avatars";
 import styles from "./Reviews.module.css";
 
 const EMOJIS = ["🔥", "👟", "😍", "💯", "⭐", "👌", "👍", "😎", "✨", "🏃‍♂️"];
@@ -20,8 +21,9 @@ const formatAuthorName = (name) => {
 const ReviewAvatar = ({ src, alt }) => {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
+  const resolvedSrc = resolveAvatarUrl(src);
 
-  if (!src || error) {
+  if (!resolvedSrc) {
     return (
       <div className={styles["review-avatar"]}>
         <i className="bi bi-person-fill"></i>
@@ -50,7 +52,8 @@ const ReviewAvatar = ({ src, alt }) => {
         </div>
       )}
       <img
-        src={optimizeCloudinaryUrl(src, 160)}
+        src={error ? DEFAULT_AVATAR : optimizeCloudinaryUrl(resolvedSrc, 160)}
+        referrerPolicy="no-referrer"
         loading="lazy"
         decoding="async"
         alt={alt}
@@ -64,7 +67,10 @@ const ReviewAvatar = ({ src, alt }) => {
           transition: "opacity 0.3s",
         }}
         onLoad={() => setLoaded(true)}
-        onError={() => setError(true)}
+        onError={() => {
+          setError(true);
+          setLoaded(true);
+        }}
       />
     </div>
   );

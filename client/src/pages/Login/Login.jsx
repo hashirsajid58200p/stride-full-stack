@@ -11,6 +11,7 @@ import {
 import styles from "./Login.module.css";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import SEO from "../../components/SEO/SEO";
+import { writeCachedActiveAvatar } from "../../utils/avatars";
 
 export default function Login() {
   const navigate = useNavigate();
@@ -59,6 +60,18 @@ export default function Login() {
       const isUserAdmin =
         idTokenResult.claims?.role === "admin" ||
         result.user?.role === "admin";
+
+      // Cache active user's own avatar cleanly so refresh never flashes a previous user's avatar
+      let cachedAvatarUrl = user.photoURL;
+      let cachedName = user.displayName || "User";
+      try {
+        const storedProfile = JSON.parse(localStorage.getItem(`stride_profile_${user.uid}`) || "null");
+        if (storedProfile?.avatarUrl) cachedAvatarUrl = storedProfile.avatarUrl;
+        if (storedProfile?.fullName) cachedName = storedProfile.fullName;
+      } catch {
+        /* ignore invalid profile json */
+      }
+      writeCachedActiveAvatar(user.uid, cachedAvatarUrl, cachedName);
 
       if (isUserAdmin) {
         localStorage.setItem("userRole", "admin");

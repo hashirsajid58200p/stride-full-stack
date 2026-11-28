@@ -215,7 +215,7 @@ app.post("/api/images/delete", requireAuth, async (req, res) => {
   }
 
   try {
-    const result = await cloudinary.uploader.destroy(public_id);
+    const result = await cloudinary.uploader.destroy(public_id, { invalidate: true });
     res.status(200).json({ message: "Deleted", result });
   } catch (error) {
     console.error("[Cloudinary Delete Error]:", error.message);

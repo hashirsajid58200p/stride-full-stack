@@ -13,6 +13,7 @@ import ProfileLoader from "../../components/UI/ProfileLoader";
 import ProfileSettings from "../../components/ECommerce/ProfileSettings/ProfileSettings";
 import SEO from "../../components/SEO/SEO";
 import { applyTheme } from "../../utils/theme";
+import { DEFAULT_AVATAR, resolveAvatarUrl, clearCachedActiveAvatar } from "../../utils/avatars";
 import styles from "./UserDashboard.module.css";
 
 export default function UserDashboard() {
@@ -64,12 +65,15 @@ export default function UserDashboard() {
     setUser(currentUser);
     let extraData = { phone: "", address: "", postalCode: "", avatarUrl: "" };
     const extraDataStr = localStorage.getItem(`stride_profile_${currentUser.uid}`);
-    if (extraDataStr) extraData = JSON.parse(extraDataStr);
-
-    let activeAvatarUrl = currentUser.photoURL;
-    if (extraData.avatarUrl && extraData.avatarUrl.includes("cloudinary")) {
-      activeAvatarUrl = extraData.avatarUrl;
+    if (extraDataStr) {
+      try {
+        extraData = JSON.parse(extraDataStr);
+      } catch {
+        /* ignore invalid profile json */
+      }
     }
+
+    const activeAvatarUrl = resolveAvatarUrl(extraData.avatarUrl || currentUser.photoURL || null);
 
     setDbUser({
       fullName: currentUser.displayName || "Valued Customer",
@@ -267,6 +271,7 @@ export default function UserDashboard() {
     signOut(auth).then(() => {
       localStorage.removeItem("userRole");
       localStorage.removeItem("stride_admin_test_config");
+      clearCachedActiveAvatar();
       window.dispatchEvent(new Event("stride_config_updated"));
       if (window.showToast) window.showToast("Logged out successfully!", "success");
       navigate("/login");
@@ -599,7 +604,15 @@ export default function UserDashboard() {
                   >
                     <div className={styles["user-avatar"]}>
                       {dbUser.avatarUrl ? (
-                        <img src={dbUser.avatarUrl} alt="Avatar" />
+                        <img
+                          src={dbUser.avatarUrl}
+                          alt="Avatar"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = DEFAULT_AVATAR;
+                          }}
+                        />
                       ) : (
                         initials
                       )}

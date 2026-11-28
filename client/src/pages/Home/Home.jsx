@@ -4,7 +4,7 @@ import ProductCards from "../../components/ECommerce/ProductCards";
 import SkeletonAnimation from "../../components/UI/SkeletonAnimation";
 import Newsletter from "../../components/UI/Newsletter";
 import SEO from "../../components/SEO/SEO";
-import { DEFAULT_AVATAR } from "../../utils/avatars";
+import { DEFAULT_AVATAR, resolveAvatarUrl } from "../../utils/avatars";
 import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 import styles from "./Home.module.css";
 
@@ -683,8 +683,9 @@ export default function Home() {
                   <div className={styles["avatar-container"]}>
                     {(t.user_photo_url || t.photoUrl) ? (
                       <img
-                        src={optimizeCloudinaryUrl(t.user_photo_url || t.photoUrl, 128)}
+                        src={optimizeCloudinaryUrl(resolveAvatarUrl(t.user_photo_url || t.photoUrl), 128)}
                         alt={t.user_name || t.name}
+                        referrerPolicy="no-referrer"
                         className={styles["avatar-image"]}
                         loading="lazy"
                         decoding="async"

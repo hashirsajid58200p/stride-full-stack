@@ -5,6 +5,13 @@ import { useCart } from "../../../context/CartContext";
 import { loadFirebase, whenFirebaseReady } from "../../../utils/firebaseLoader";
 import { applyTheme } from "../../../utils/theme";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
+import {
+  DEFAULT_AVATAR,
+  resolveAvatarUrl,
+  readCachedActiveAvatar,
+  writeCachedActiveAvatar,
+  clearCachedActiveAvatar,
+} from "../../../utils/avatars";
 
 export default function Header() {
   const navigate = useNavigate();
@@ -27,7 +34,7 @@ export default function Header() {
   const [theme, setTheme] = useState(localStorage.getItem("theme") || "light");
   const [logoOpacity, setLogoOpacity] = useState(1);
   const [currentUser, setCurrentUser] = useState(null);
-  const [userAvatar, setUserAvatar] = useState({ url: null, initials: null });
+  const [userAvatar, setUserAvatar] = useState(() => readCachedActiveAvatar());
   const [userRole, setUserRole] = useState(
     localStorage.getItem("userRole") || null,
   );
@@ -66,7 +73,7 @@ export default function Header() {
     }, 50);
   };
 
-  // --- AUTH & AVATAR LOGIC (Preload & Firebase) ---
+  // --- AUTH & AVATAR LOGIC (UID-scoped cache & Firebase) ---
   useEffect(() => {
     const setupHeaderAvatar = (user) => {
       if (user) {
@@ -76,50 +83,35 @@ export default function Header() {
           const localData = JSON.parse(
             localStorage.getItem(`stride_profile_${user.uid}`),
           );
-          if (localData && localData.avatarUrl)
+          if (localData && typeof localData.avatarUrl === "string" && localData.avatarUrl) {
             avatarUrl = localData.avatarUrl;
-          if (localData && localData.fullName)
+          }
+          if (localData && localData.fullName) {
             displayName = localData.fullName;
+          }
         } catch {
           /* ignore invalid profile json */
         }
+        const resolvedUrl = resolveAvatarUrl(avatarUrl);
         const initials = displayName
           .split(" ")
+          .filter(Boolean)
           .map((n) => n[0])
           .join("")
           .toUpperCase();
-        setUserAvatar({ url: avatarUrl, initials });
+        setUserAvatar({ url: resolvedUrl, initials });
+        writeCachedActiveAvatar(user.uid, resolvedUrl, displayName);
       } else {
+        clearCachedActiveAvatar();
         setUserAvatar({ url: null, initials: null });
       }
     };
 
-    // Preload from local storage asynchronously to avoid sync setState-in-effect
-    const preloadId = setTimeout(() => {
-      const role = localStorage.getItem("userRole");
-      setUserRole(role);
-      if (role && role !== "admin") {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && key.startsWith("stride_profile_")) {
-            try {
-              const localProfile = JSON.parse(localStorage.getItem(key));
-              if (localProfile) {
-                const initials = localProfile.fullName
-                  ? localProfile.fullName.split(" ").map((n) => n[0]).join("").toUpperCase()
-                  : "U";
-                setUserAvatar({ url: localProfile.avatarUrl, initials });
-                break;
-              }
-            } catch {
-              /* ignore invalid profile json */
-            }
-          }
-        }
-      }
-    }, 0);
+    const handleProfileUpdated = () => {
+      setUserAvatar(readCachedActiveAvatar());
+    };
+    window.addEventListener("stride_profile_updated", handleProfileUpdated);
 
-    // 2. Listen for actual auth state once Firebase loads
     let unsubscribe = () => {};
     let active = true;
     const cancelFirebaseWait = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
@@ -147,11 +139,10 @@ export default function Header() {
 
     return () => {
       active = false;
-      clearTimeout(preloadId);
+      window.removeEventListener("stride_profile_updated", handleProfileUpdated);
       cancelFirebaseWait();
       unsubscribe();
     };
-
   }, []);
 
   // --- CLICK OUTSIDE DROPDOWNS ---
@@ -262,6 +253,7 @@ export default function Header() {
     e.preventDefault();
     localStorage.removeItem("userRole");
     localStorage.removeItem("stride_admin_test_config");
+    clearCachedActiveAvatar();
     window.dispatchEvent(new Event("stride_config_updated"));
     setIsAccountOpen(false);
     try {
@@ -456,6 +448,11 @@ export default function Header() {
                       {userAvatar.url ? (
                         <img
                           src={userAvatar.url}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = DEFAULT_AVATAR;
+                          }}
                           style={{
                             width: "100%",
                             height: "100%",
