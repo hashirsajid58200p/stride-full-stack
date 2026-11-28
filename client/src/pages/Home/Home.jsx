@@ -414,7 +414,6 @@ export default function Home() {
   return (
     <main>
       <SEO
-        title="Stride | Premium Athletic & Lifestyle Footwear"
         description="Discover authentic performance sneakers, running shoes, and streetwear footwear from Nike, Adidas, Puma, and more. Fast shipping and easy returns."
         canonicalUrl="/"
       />
@@ -435,7 +434,7 @@ export default function Home() {
             loop 
             playsInline 
             poster="/images/backgrounds/hero_poster.webp"
-            preload="auto"
+            preload="metadata"
           >
             <source src="/videos/hero_background.mp4" type="video/mp4" />
           </video>
@@ -569,7 +568,7 @@ export default function Home() {
               ref={brandRow1Ref}
             >
               <div className={styles["marquee-track"]}>
-                {[...Array(8)].map((_, arrayIdx) => (
+                {[...Array(4)].map((_, arrayIdx) => (
                   <div
                     key={arrayIdx}
                     className={styles["marquee-content"]}
@@ -580,6 +579,8 @@ export default function Home() {
                         <img
                           src={`/images/logos/brands/${brand}.png`}
                           alt={brand}
+                          width={100}
+                          height={100}
                           className={styles["brand-icon"]}
                           loading="lazy"
                         />
@@ -593,7 +594,7 @@ export default function Home() {
             {/* ROW 2 */}
             <div className={styles["marquee-row"]} ref={brandRow2Ref}>
               <div className={styles["marquee-track"]}>
-                {[...Array(8)].map((_, arrayIdx) => (
+                {[...Array(4)].map((_, arrayIdx) => (
                   <div
                     key={arrayIdx}
                     className={styles["marquee-content"]}
@@ -604,6 +605,8 @@ export default function Home() {
                         <img
                           src={`/images/logos/brands/${brand}.png`}
                           alt={brand}
+                          width={100}
+                          height={100}
                           className={styles["brand-icon"]}
                           loading="lazy"
                         />
@@ -620,7 +623,7 @@ export default function Home() {
               ref={brandRow3Ref}
             >
               <div className={styles["marquee-track"]}>
-                {[...Array(8)].map((_, arrayIdx) => (
+                {[...Array(4)].map((_, arrayIdx) => (
                   <div
                     key={arrayIdx}
                     className={styles["marquee-content"]}
@@ -631,6 +634,8 @@ export default function Home() {
                         <img
                           src={`/images/logos/brands/${brand}.png`}
                           alt={brand}
+                          width={100}
+                          height={100}
                           className={styles["brand-icon"]}
                           loading="lazy"
                         />

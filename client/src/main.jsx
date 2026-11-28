@@ -6,7 +6,7 @@ import { CurrencyProvider } from "./context/CurrencyContext";
 import { OfferProvider } from "./context/OfferContext";
 import App from "./App.jsx";
 import "./index.css";
-import "./firebaseConfig"; // This ensures Firebase/Supabase are ready
+import "./supabaseClient"; // Initialize Supabase immediately; Firebase loads lazily when needed
 import { initCurrencyDetection } from "./utils/currencyHelper";
 
 import { HelmetProvider } from "react-helmet-async";

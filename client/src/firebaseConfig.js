@@ -5,7 +5,7 @@ import {
   onAuthStateChanged,
 } from "firebase/auth";
 import { getDatabase } from "firebase/database";
-import { createClient } from "@supabase/supabase-js";
+import { supabase } from "./supabaseClient";
 
 // Vite uses import.meta.env to access .env variables
 const firebaseConfig = {
@@ -16,9 +16,6 @@ const firebaseConfig = {
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 // Initialize Firebase safely
 let auth = null;
@@ -38,18 +35,12 @@ try {
   console.warn("[Firebase] Initialization error:", err.message);
 }
 
-// Initialize Supabase
-const supabase = createClient(supabaseUrl, supabaseKey);
-
 // Legacy Bridges (Ensures your ported logic works)
 window.auth = auth;
 window.googleProvider = googleProvider;
-window.supabase = supabase;
 window.onAuthStateChanged = onAuthStateChanged;
-window.stripePublishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
 
-// Dispatch events
+// Dispatch event
 window.dispatchEvent(new Event("firebaseInitialized"));
-window.dispatchEvent(new Event("supabaseInitialized"));
 
 export { auth, db, supabase, googleProvider };

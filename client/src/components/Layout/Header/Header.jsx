@@ -2,8 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import styles from "./Header.module.css";
 import { useCart } from "../../../context/CartContext";
-import { auth } from "../../../firebaseConfig";
-import { onAuthStateChanged, signOut } from "firebase/auth";
+import { loadFirebase, whenFirebaseReady } from "../../../utils/firebaseLoader";
 import { applyTheme } from "../../../utils/theme";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
 
@@ -120,29 +119,36 @@ export default function Header() {
       }
     }, 0);
 
-    // 2. Listen for actual auth state with authoritative token claim check
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      setupHeaderAvatar(user);
-      if (!user) {
-        setUserRole(null);
-        localStorage.removeItem("userRole");
-        localStorage.removeItem("stride_admin_test_config");
-        window.dispatchEvent(new Event("stride_config_updated"));
-      } else {
-        try {
-          const res = await user.getIdTokenResult();
-          const role = res.claims?.role === "admin" ? "admin" : "client";
-          setUserRole(role);
-          localStorage.setItem("userRole", role);
-        } catch {
-          setUserRole("client");
+    // 2. Listen for actual auth state once Firebase loads
+    let unsubscribe = () => {};
+    let active = true;
+    const cancelFirebaseWait = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
+      if (!active || !auth) return;
+      unsubscribe = onAuthStateChanged(auth, async (user) => {
+        setCurrentUser(user);
+        setupHeaderAvatar(user);
+        if (!user) {
+          setUserRole(null);
+          localStorage.removeItem("userRole");
+          localStorage.removeItem("stride_admin_test_config");
+          window.dispatchEvent(new Event("stride_config_updated"));
+        } else {
+          try {
+            const res = await user.getIdTokenResult();
+            const role = res.claims?.role === "admin" ? "admin" : "client";
+            setUserRole(role);
+            localStorage.setItem("userRole", role);
+          } catch {
+            setUserRole("client");
+          }
         }
-      }
+      });
     });
 
     return () => {
+      active = false;
       clearTimeout(preloadId);
+      cancelFirebaseWait();
       unsubscribe();
     };
 
@@ -252,15 +258,19 @@ export default function Header() {
     navigate(dashboardPath);
   };
 
-  const handleLogout = (e) => {
+  const handleLogout = async (e) => {
     e.preventDefault();
     localStorage.removeItem("userRole");
     localStorage.removeItem("stride_admin_test_config");
     window.dispatchEvent(new Event("stride_config_updated"));
-    signOut(auth)
-      .then(() => navigate("/login"))
-      .catch(() => navigate("/login"));
     setIsAccountOpen(false);
+    try {
+      const { auth, signOut } = await loadFirebase();
+      if (auth) await signOut(auth);
+    } catch {
+      /* ignore signout errors and proceed to login */
+    }
+    navigate("/login");
   };
 
   const checkActiveLink = (pathOrQuery) => {

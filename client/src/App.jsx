@@ -12,6 +12,7 @@ import Cart from "./components/ECommerce/Cart";
 import RouteLoader from "./components/UI/RouteLoader/RouteLoader";
 import ErrorBoundary from "./components/UI/ErrorBoundary/ErrorBoundary";
 import Notification from "./components/UI/Notification";
+import Home from "./pages/Home";
 
 // Resilient Lazy Loader with auto-recovery from chunk load failures
 function lazyWithRetry(importFn) {
@@ -31,7 +32,6 @@ function lazyWithRetry(importFn) {
 }
 
 // Lazy-Loaded Page Components
-const Home = lazyWithRetry(() => import("./pages/Home"));
 const Products = lazyWithRetry(() => import("./pages/Products"));
 const ProductDetail = lazyWithRetry(() => import("./pages/ProductDetail"));
 const ShoppingCart = lazyWithRetry(() => import("./pages/ShoppingCart"));

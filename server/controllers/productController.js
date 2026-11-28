@@ -41,16 +41,47 @@ const vectorSearch = async (req, res) => {
             console.warn("[Vector Search Fallback]:", embErr.message);
         }
 
-        if (results === null) {
-            const cleanTerm = normalizedQuery.replace(/[,%()]/g, " ").trim();
-            const { data: keywordResults, error: kwError } = await supabaseAdmin
-                .from('products')
-                .select('id, name, brand, description, price, tags, main_image_url')
-                .or(`name.ilike.%${cleanTerm}%,brand.ilike.%${cleanTerm}%,description.ilike.%${cleanTerm}%,tags.ilike.%${cleanTerm}%`)
-                .limit(10);
+        if (!Array.isArray(results) || results.length === 0) {
+            const cleanPhrase = normalizedQuery.replace(/[^a-z0-9\s-]/gi, " ").trim();
+            const stopWords = new Set(["for", "and", "the", "with", "shoes", "shoe", "sneaker", "sneakers", "pair"]);
+            const rawTokens = cleanPhrase.split(/\s+/).filter((t) => t.length >= 2);
+            const meaningfulTokens = rawTokens.filter((t) => !stopWords.has(t));
+            const tokens = (meaningfulTokens.length > 0 ? meaningfulTokens : rawTokens).slice(0, 6);
 
-            if (kwError) throw kwError;
-            results = keywordResults || [];
+            if (tokens.length > 0) {
+                const orClauses = tokens
+                    .flatMap((tok) => [
+                        `name.ilike.%${tok}%`,
+                        `brand.ilike.%${tok}%`,
+                        `description.ilike.%${tok}%`,
+                        `tags.ilike.%${tok}%`,
+                    ])
+                    .join(",");
+
+                const { data: keywordResults, error: kwError } = await supabaseAdmin
+                    .from('products')
+                    .select('id, name, brand, description, price, tags, main_image_url')
+                    .or(orClauses)
+                    .limit(30);
+
+                if (kwError) throw kwError;
+
+                const scored = (keywordResults || []).map((item) => {
+                    const haystack = `${item.name || ""} ${item.brand || ""} ${item.tags || ""} ${item.description || ""}`.toLowerCase();
+                    let score = 0;
+                    for (const tok of tokens) {
+                        if ((item.name || "").toLowerCase().includes(tok)) score += 3;
+                        else if ((item.brand || "").toLowerCase().includes(tok) || (item.tags || "").toLowerCase().includes(tok)) score += 2;
+                        else if (haystack.includes(tok)) score += 1;
+                    }
+                    return { item, score };
+                });
+
+                scored.sort((a, b) => b.score - a.score);
+                results = scored.slice(0, 10).map((entry) => entry.item);
+            } else {
+                results = [];
+            }
         }
 
         // Cache search results for 10 minutes

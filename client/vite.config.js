@@ -12,10 +12,11 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
+          if (/\/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) {
+            return 'vendor-react';
+          }
           if (id.includes('firebase')) return 'vendor-firebase';
           if (id.includes('@supabase')) return 'vendor-supabase';
-          if (id.includes('aptus-ai-chatbot-widget') || id.includes('styled-components') || id.includes('react-icons')) return 'vendor-chatbot';
-          if (id.includes('react-dom') || id.includes('react-router') || id.includes('/react/')) return 'vendor-react';
         },
       },
     },
