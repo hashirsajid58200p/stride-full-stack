@@ -1,0 +1,21 @@
+# Stride Footwear
+
+> Authentic performance sneakers, running shoes, and streetwear footwear from leading brands including Nike, Adidas, Puma, New Balance, Reebok, Converse, Vans, and Jordan.
+
+## Main Pages
+
+- [Home](https://stride-full-stack.vercel.app/): Featured sneaker drops, brand marquee, and customer reviews
+- [Shop All Products](https://stride-full-stack.vercel.app/products): Full sneaker catalog with brand, category, size, and price filters
+- [New Arrivals](https://stride-full-stack.vercel.app/products?category=new-arrival): Latest sneaker releases
+- [Men's Footwear](https://stride-full-stack.vercel.app/products?category=men): Men's athletic and casual sneakers
+- [Women's Footwear](https://stride-full-stack.vercel.app/products?category=women): Women's athletic and casual sneakers
+- [Product Search API](https://stride-full-stack.vercel.app/api/products/search-semantic): Semantic and keyword sneaker search endpoint (`?q=...`)
+
+## Store Policies & Support
+
+- [About Stride](https://stride-full-stack.vercel.app/about): Brand story and quality values
+- [FAQ](https://stride-full-stack.vercel.app/faq): Sizing, delivery, and payment answers
+- [Returns & Exchanges](https://stride-full-stack.vercel.app/returns-exchanges): Return eligibility and claim guidelines
+- [Privacy Policy](https://stride-full-stack.vercel.app/privacy-policy): Customer privacy practices
+- [Contact Us](https://stride-full-stack.vercel.app/contact): Customer support channels
+- [XML Sitemap](https://stride-full-stack.vercel.app/sitemap.xml): Machine-readable product and page sitemap

@@ -308,8 +308,10 @@ export default function Header() {
               className={`${styles["nav-links"]} ${isMobileMenuOpen ? styles.active : ""}`}
             >
               <button
+                type="button"
                 className={styles["mobile-menu-close"]}
                 onClick={handleMobileMenu}
+                aria-label="Close Menu"
               >
                 <i className="bi bi-x-lg"></i>
               </button>

@@ -72,8 +72,10 @@ export default function Cart() {
         <div className={styles["cart-header"]}>
           <h3 className={styles["cart-title"]}>SHOPPING CART</h3>
           <button
+            type="button"
             className={styles["cart-close-btn"]}
             onClick={() => setIsCartOpen(false)}
+            aria-label="Close Cart"
           >
             <i className="bi bi-x-lg"></i>
           </button>

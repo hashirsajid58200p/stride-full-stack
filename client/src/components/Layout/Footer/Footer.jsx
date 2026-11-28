@@ -97,7 +97,7 @@ export default function Footer() {
 
           <div className={styles["footer-links-grid"]}>
             <div className={styles["footer-column"]}>
-              <h4 className={styles["footer-title"]}>Quick Links</h4>
+              <h3 className={styles["footer-title"]}>Quick Links</h3>
               <ul className={styles["footer-links"]}>
                 <li>
                   <Link to={accountRoute}>My Account</Link>
@@ -112,7 +112,7 @@ export default function Footer() {
             </div>
 
             <div className={styles["footer-column"]}>
-              <h4 className={styles["footer-title"]}>Customer Service</h4>
+              <h3 className={styles["footer-title"]}>Customer Service</h3>
               <ul className={styles["footer-links"]}>
                 <li>
                   <Link to="/contact">Contact Us</Link>
@@ -130,7 +130,7 @@ export default function Footer() {
             </div>
 
             <div className={styles["footer-column"]}>
-              <h4 className={styles["footer-title"]}>Menu</h4>
+              <h3 className={styles["footer-title"]}>Menu</h3>
               <ul className={styles["footer-links"]}>
                 <li>
                   <Link to="/products?category=new-arrival">New Arrivals</Link>
@@ -148,7 +148,7 @@ export default function Footer() {
 
         <div className={styles["footer-middle"]}>
           <div className={styles["footer-social"]}>
-            <h4 className={styles["footer-title"]}>Follow Us</h4>
+            <h3 className={styles["footer-title"]}>Follow Us</h3>
             <div className={styles["social-icons"]}>
               <a
                 href="https://www.facebook.com/hashirsajid58200p/"
