@@ -10,6 +10,9 @@ const DEFAULT_ADMIN_TEST_CONFIG = {
 
 export function getAdminTestConfig() {
   try {
+    if (typeof localStorage === "undefined" || localStorage.getItem("userRole") !== "admin") {
+      return { ...DEFAULT_ADMIN_TEST_CONFIG };
+    }
     const saved = localStorage.getItem("stride_admin_test_config");
     if (!saved) return { ...DEFAULT_ADMIN_TEST_CONFIG };
     return { ...DEFAULT_ADMIN_TEST_CONFIG, ...JSON.parse(saved) };

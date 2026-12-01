@@ -6,14 +6,33 @@ import ProductCards from "../../components/ECommerce/ProductCards";
 import SkeletonAnimation from "../../components/UI/SkeletonAnimation";
 import SEO from "../../components/SEO/SEO";
 import styles from "./ShoppingCart.module.css";
-import { useCurrency } from "../../context/CurrencyContext";
 import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 
+const parseProductTags = (tags) => {
+  if (Array.isArray(tags)) {
+    return tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean);
+  }
+  if (typeof tags === "string") {
+    return tags
+      .split(",")
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+  }
+  return [];
+};
+
 export default function ShoppingCart() {
-  useCurrency();
   const { cartItems, setCartItems, discount, setDiscount } = useCart();
   const [recommendations, setRecommendations] = useState([]);
   const [loadingRecs, setLoadingRecs] = useState(false);
+  const cartRecKey = JSON.stringify(
+    cartItems.map((item) => ({
+      id: item.id,
+      brand: item.brand,
+      tags: item.tags,
+      price: item.price,
+    })),
+  );
 
   // 1. Calculations
   const subtotal = cartItems.reduce(
@@ -24,12 +43,15 @@ export default function ShoppingCart() {
 
   // 2. Handlers
   const handleQuantityChange = (index, delta) => {
-    const newCart = [...cartItems];
-    const newQty = (newCart[index].quantity || 1) + delta;
+    const target = cartItems[index];
+    if (!target) return;
+    const newQty = (target.quantity || 1) + delta;
     if (newQty > 0) {
-      newCart[index].quantity = newQty;
-      setCartItems(newCart);
-      localStorage.setItem("strideCart", JSON.stringify(newCart));
+      setCartItems(
+        cartItems.map((item, idx) =>
+          idx === index ? { ...item, quantity: newQty } : item,
+        ),
+      );
     }
   };
 
@@ -51,7 +73,14 @@ export default function ShoppingCart() {
   // 3. Dynamic "You May Also Like" Logic
   useEffect(() => {
     const fetchRecs = async () => {
-      if (cartItems.length === 0) {
+      let currentCart = [];
+      try {
+        const parsed = JSON.parse(cartRecKey);
+        if (Array.isArray(parsed)) currentCart = parsed;
+      } catch {
+        /* ignore invalid cart key */
+      }
+      if (currentCart.length === 0) {
         setRecommendations([]);
         return;
       }
@@ -68,23 +97,34 @@ export default function ShoppingCart() {
 
         if (error) throw error;
 
-        const cartIds = new Set(cartItems.map((item) => item.id));
-        const cartBrands = new Set(cartItems.map((item) => item.brand));
-        const cartCategories = new Set(cartItems.map((item) => item.category));
-        
-        // Calculate average price of items currently in cart
-        const cartAvgPrice = cartItems.reduce((sum, item) => sum + item.price, 0) / cartItems.length;
+        const cartIds = new Set(currentCart.map((item) => item.id));
+        const cartBrands = new Set(currentCart.map((item) => item.brand));
+        const cartTags = new Set(
+          currentCart.flatMap((item) => parseProductTags(item.tags)),
+        );
 
-        // Fetch User's overall browsing history
-        const historyKey = "stride_view_history";
-        const existing = localStorage.getItem(historyKey);
-        const history = existing ? JSON.parse(existing) : [];
+        // Calculate average price of items currently in cart
+        const cartAvgPrice =
+          currentCart.reduce((sum, item) => sum + item.price, 0) /
+          currentCart.length;
+
+        // Fetch User's overall browsing history safely
+        let history = [];
+        try {
+          const existing = localStorage.getItem("stride_view_history");
+          const parsed = existing ? JSON.parse(existing) : [];
+          if (Array.isArray(parsed)) history = parsed;
+        } catch {
+          history = [];
+        }
 
         const brandCounts = {};
-        const categoryCounts = {};
+        const tagCounts = {};
         history.forEach((p) => {
           if (p.brand) brandCounts[p.brand] = (brandCounts[p.brand] || 0) + 1;
-          if (p.category) categoryCounts[p.category] = (categoryCounts[p.category] || 0) + 1;
+          parseProductTags(p.tags).forEach((t) => {
+            tagCounts[t] = (tagCounts[t] || 0) + 1;
+          });
         });
         const historyIds = new Set(history.map((h) => h.id));
 
@@ -99,22 +139,24 @@ export default function ShoppingCart() {
               score += 4;
             }
 
-            // Category affinity: same category as any item in the cart (+4 points)
-            if (product.category && cartCategories.has(product.category)) {
-              score += 4;
-            }
+            // Tag affinity: shared tags with cart items (+2 points per matching tag, max +6)
+            const pTags = parseProductTags(product.tags);
+            let cartTagMatches = 0;
+            pTags.forEach((t) => {
+              if (cartTags.has(t)) cartTagMatches++;
+              if (tagCounts[t]) score += tagCounts[t] * 1.2;
+            });
+            score += Math.min(6, cartTagMatches * 2);
 
-            // History Match: User's general brand / category interest (+1.5 points per past view)
+            // History Match: User's general brand interest (+1.5 points per past view)
             if (product.brand && brandCounts[product.brand]) {
               score += brandCounts[product.brand] * 1.5;
-            }
-            if (product.category && categoryCounts[product.category]) {
-              score += categoryCounts[product.category] * 1.5;
             }
 
             // Price proximity to cart average (max +4 points)
             if (product.price && cartAvgPrice > 0) {
-              const priceDiffRatio = Math.abs(product.price - cartAvgPrice) / cartAvgPrice;
+              const priceDiffRatio =
+                Math.abs(product.price - cartAvgPrice) / cartAvgPrice;
               score += Math.max(0, 4 - priceDiffRatio * 4);
             }
 
@@ -148,7 +190,7 @@ export default function ShoppingCart() {
       window.addEventListener("supabaseInitialized", fetchRecs);
       return () => window.removeEventListener("supabaseInitialized", fetchRecs);
     }
-  }, [cartItems]); // Re-run if cart changes
+  }, [cartRecKey]);
 
   return (
     <main className={styles["shopping-cart-page"]}>

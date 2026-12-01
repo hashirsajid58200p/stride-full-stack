@@ -170,100 +170,10 @@
   font-size: 0.95rem;
 }
 
-/* Team Section */
-.team-section {
-  padding: 6rem 0;
-  background: var(--color-secondary);
-}
-
-.team-header {
-  text-align: center;
-  margin-bottom: 4rem;
-}
-
-.team-header .section-title {
-  margin-bottom: 0.5rem;
-}
-
-.section-subtitle {
-  color: var(--color-muted-fg);
-  font-size: 1.1rem;
-  animation: fadeIn 0.8s ease-out 0.1s backwards;
-}
-
-.team-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 3rem;
-}
-
-.team-member {
-  --stagger-time: 0.1s;
-  text-align: center;
-  animation: fadeIn 0.8s ease-out backwards;
-  transition: transform 0.3s ease;
-}
-
-@supports (animation-delay: calc(sibling-index() * 0.1s)) {
-  .team-member {
-    animation-delay: calc(sibling-index() * var(--stagger-time));
-  }
-}
-
-@supports not (animation-delay: calc(sibling-index() * 0.1s)) {
-  .team-member:nth-child(1) {
-    animation-delay: 0.1s;
-  }
-  .team-member:nth-child(2) {
-    animation-delay: 0.2s;
-  }
-  .team-member:nth-child(3) {
-    animation-delay: 0.3s;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .value-card,
-  .team-member {
+  .value-card {
     animation: none;
   }
-}
-
-.member-image {
-  width: 180px;
-  height: 180px;
-  margin: 0 auto 1.5rem;
-  border-radius: 50%;
-  overflow: hidden;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
-  /* FIX: Using var(--color-fg) naturally switches to white in dark mode and black in light mode */
-  outline: 3px solid var(--color-fg);
-}
-
-.member-image img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.member-name {
-  font-size: 1.25rem;
-  font-weight: 700;
-  margin-bottom: 0.25rem;
-  color: var(--color-fg);
-}
-
-.member-roll {
-  font-size: 0.9rem;
-  color: var(--color-muted-fg);
-  margin-bottom: 0.5rem;
-  letter-spacing: 0.05em;
-}
-
-.member-role {
-  color: var(--color-accent);
-  font-weight: 600;
-  font-size: 0.95rem;
 }
 
 /* Animations */
@@ -308,10 +218,6 @@
   .value-card:hover .value-icon svg {
     color: var(--color-accent-fg);
   }
-
-  .team-member:hover {
-    transform: translateY(-10px);
-  }
 }
 
 /* Snappy tap-state feedback for mobile touch screens */
@@ -327,10 +233,6 @@
 
 .value-card:active .value-icon svg {
   color: var(--color-accent-fg);
-}
-
-.team-member:active {
-  transform: translateY(-2px);
 }
 
 /* =========================================
@@ -381,8 +283,7 @@
   }
 
   .story-section,
-  .values-section,
-  .team-section {
+  .values-section {
     padding: 3rem 0;
   }
 
@@ -396,14 +297,8 @@
     line-height: 1.6;
   }
 
-  .team-grid,
   .values-grid {
     gap: 2rem;
-  }
-
-  .member-image {
-    width: 140px;
-    height: 140px;
   }
 
   .value-card {

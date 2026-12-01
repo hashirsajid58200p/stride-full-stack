@@ -24,7 +24,7 @@ const sitemapRoutes = require("./routes/sitemapRoutes");
 const paymentController = require("./controllers/paymentController");
 
 const app = express();
-app.set("trust proxy", 1);
+app.set("trust proxy", process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || 1 : 1);
 
 // Basic API security headers
 app.use((req, res, next) => {
@@ -63,6 +63,11 @@ app.post(
 // Global middleware (6MB body headroom supports deferred data-URI product uploads)
 app.use(cors(corsOptions));
 app.use(express.json({ limit: "6mb" }));
+// Express 5 leaves req.body undefined for empty/non-JSON payloads; normalize to {} cleanly
+app.use((req, _res, next) => {
+  if (req.body === undefined) req.body = {};
+  next();
+});
 app.use("/api", globalApiLimiter);
 
 // Configure Cloudinary globally
@@ -155,26 +160,6 @@ app.post("/api/contact", submissionLimiter, async (req, res) => {
   }
 });
 
-// Configuration endpoint (Public tokens only)
-app.get("/api/config", (req, res) => {
-  res.setHeader("Cache-Control", "public, s-maxage=86400");
-  res.json({
-    firebase: {
-      apiKey: process.env.FIREBASE_API_KEY,
-      authDomain: process.env.FIREBASE_AUTH_DOMAIN,
-      projectId: process.env.FIREBASE_PROJECT_ID,
-      storageBucket: process.env.FIREBASE_STORAGE_BUCKET,
-      messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID,
-      appId: process.env.FIREBASE_APP_ID,
-    },
-    supabase: {
-      supabaseUrl: process.env.SUPABASE_URL,
-      supabaseKey: process.env.SUPABASE_ANON_KEY,
-    },
-    stripe: { publishableKey: process.env.STRIPE_PUBLISHABLE_KEY },
-  });
-});
-
 // Process Liveness Health Check (ALB & Container Orchestration)
 app.get(["/healthz", "/api/healthz"], (req, res) => {
   res.status(200).json({
@@ -207,8 +192,7 @@ app.post("/api/images/delete", requireAuth, async (req, res) => {
   const isOwnAvatar =
     req.user &&
     (public_id.startsWith(`stride/avatars/${req.user.uid}/`) ||
-      public_id.startsWith(`stride/avatars/${req.user.uid}`) ||
-      public_id.startsWith(`avatars/${req.user.uid}`));
+      public_id.startsWith(`avatars/${req.user.uid}/`));
 
   if (!isAdmin && !isOwnAvatar) {
     return res.status(403).json({ error: "Unauthorized to delete this media asset" });

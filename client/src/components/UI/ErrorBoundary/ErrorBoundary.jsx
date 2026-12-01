@@ -1,7 +1,7 @@
 import React from "react";
 import styles from "./ErrorBoundary.module.css";
 
-export class ErrorBoundary extends React.Component {
+class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
     this.state = { hasError: false, error: null };

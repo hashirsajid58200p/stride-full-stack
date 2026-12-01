@@ -2,12 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
 import { useCart } from "../../context/CartContext";
-import {
-  deleteUser,
-  signOut,
-  onAuthStateChanged,
-} from "firebase/auth";
-import { auth } from "../../firebaseConfig";
+import { deleteUser, signOut } from "firebase/auth";
+import { whenFirebaseReady } from "../../utils/firebaseLoader";
 import Wishlist from "../../components/ECommerce/Wishlist";
 import ProfileLoader from "../../components/UI/ProfileLoader";
 import ProfileSettings from "../../components/ECommerce/ProfileSettings/ProfileSettings";
@@ -57,6 +53,7 @@ export default function UserDashboard() {
   const avatarDropdownRef = useRef(null);
   const notifDropdownRef = useRef(null);
   const searchDropdownRef = useRef(null);
+  const authRef = useRef(null);
 
   // ==========================================
   // INITIALIZATION & AUTH
@@ -86,24 +83,43 @@ export default function UserDashboard() {
   };
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      if (currentUser) {
-        const role = localStorage.getItem("userRole");
-        if (role === "admin") {
-          navigate("/admin-dashboard", { replace: true });
+    let unsubscribe = null;
+    const cancelReady = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
+      authRef.current = auth;
+      if (!auth) {
+        setAuthLoading(false);
+        return;
+      }
+
+      unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+        if (currentUser) {
+          let role = localStorage.getItem("userRole");
+          try {
+            const tokenResult = await currentUser.getIdTokenResult();
+            role = tokenResult.claims?.role === "admin" ? "admin" : "client";
+            localStorage.setItem("userRole", role);
+          } catch {
+            role = role || "client";
+          }
+          if (role === "admin") {
+            navigate("/admin-dashboard", { replace: true });
+          } else {
+            initUserData(currentUser);
+            setAuthLoading(false);
+          }
         } else {
-          initUserData(currentUser);
+          const currentPath = window.location.pathname + window.location.search;
+          navigate(`/login?redirect=${encodeURIComponent(currentPath)}`, { replace: true });
           setAuthLoading(false);
         }
-      } else {
-        const currentPath = window.location.pathname + window.location.search;
-        navigate(`/login?redirect=${encodeURIComponent(currentPath)}`, { replace: true });
-        setAuthLoading(false);
-      }
+      });
     });
 
-    return () => unsubscribe();
-  }, [navigate, activeView]);
+    return () => {
+      cancelReady();
+      if (unsubscribe) unsubscribe();
+    };
+  }, [navigate]);
 
   // ==========================================
   // DATA FETCHING
@@ -169,8 +185,14 @@ export default function UserDashboard() {
       if (window.WishlistEngine) {
         setWishlistPreview(window.WishlistEngine.get().slice(0, 4));
       } else {
-        const key = user ? `strideWishlist_${user.uid}` : "strideWishlist";
-        const items = JSON.parse(localStorage.getItem(key) || "[]");
+        const key = user ? `strideWishlist_${user.uid}` : "strideWishlist_guest";
+        let items = [];
+        try {
+          const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+          if (Array.isArray(parsed)) items = parsed;
+        } catch {
+          items = [];
+        }
         setWishlistPreview(items.slice(0, 4));
       }
     };
@@ -245,7 +267,7 @@ export default function UserDashboard() {
       if (wishNode) wishNode.removeEventListener("wheel", wishWheel);
       if (orderNode) orderNode.removeEventListener("wheel", orderWheel);
     };
-  }, []);
+  }, [authLoading, activeView]);
 
   const deleteOldImageFromCloudinary = async (url) => {
     if (!url || !url.includes("cloudinary")) return;
@@ -255,7 +277,8 @@ export default function UserDashboard() {
       let path = url.substring(uploadIndex + 7);
       if (path.match(/^v\d+\//)) path = path.replace(/^v\d+\//, "");
       const publicId = path.lastIndexOf(".") !== -1 ? path.substring(0, path.lastIndexOf(".")) : path;
-      const token = auth?.currentUser ? await auth.currentUser.getIdToken() : "";
+      const activeAuth = authRef.current || window.auth;
+      const token = activeAuth?.currentUser ? await activeAuth.currentUser.getIdToken() : "";
       await fetch(getApiUrl("/api/images/delete"), {
         method: "POST",
         headers: {
@@ -268,7 +291,9 @@ export default function UserDashboard() {
   };
 
   const handleLogout = () => {
-    signOut(auth).then(() => {
+    const activeAuth = authRef.current || window.auth;
+    if (!activeAuth) return;
+    signOut(activeAuth).then(() => {
       localStorage.removeItem("userRole");
       localStorage.removeItem("stride_admin_test_config");
       clearCachedActiveAvatar();
@@ -302,11 +327,17 @@ export default function UserDashboard() {
   };
 
   // Notif formatting
-  const dismissedIds = user
-    ? JSON.parse(
+  const dismissedIds = (() => {
+    if (!user) return [];
+    try {
+      const parsed = JSON.parse(
         localStorage.getItem(`stride_dismissed_notifs_${user.uid}`) || "[]",
-      )
-    : [];
+      );
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  })();
   const unreadCount = notifications.filter(
     (n) => !dismissedIds.includes(n.id),
   ).length;

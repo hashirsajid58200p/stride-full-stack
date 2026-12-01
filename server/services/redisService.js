@@ -178,17 +178,25 @@ class RedisService {
     // 2. Redis pattern cleanup if connected
     if (this.client && this.isConnected) {
       try {
-        const stream = this.client.scanStream({
-          match: pattern,
-          count: 50,
-        });
+        await new Promise((resolve) => {
+          const stream = this.client.scanStream({
+            match: pattern,
+            count: 50,
+          });
+          const pendingDeletes = [];
 
-        stream.on("data", async (keys = []) => {
-          if (keys.length) {
-            const pipeline = this.client.pipeline();
-            keys.forEach((k) => pipeline.del(k));
-            await pipeline.exec();
-          }
+          stream.on("data", (keys = []) => {
+            if (keys.length) {
+              const pipeline = this.client.pipeline();
+              keys.forEach((k) => pipeline.del(k));
+              pendingDeletes.push(pipeline.exec().catch(() => {}));
+            }
+          });
+          stream.on("error", () => resolve());
+          stream.on("end", async () => {
+            await Promise.all(pendingDeletes);
+            resolve();
+          });
         });
         return true;
       } catch (err) {

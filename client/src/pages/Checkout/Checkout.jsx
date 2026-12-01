@@ -6,28 +6,39 @@ import { useCart } from "../../context/CartContext";
 import Coupon from "../../components/ECommerce/Coupon";
 import SEO from "../../components/SEO/SEO";
 import styles from "./Checkout.module.css";
-import { auth } from "../../firebaseConfig";
-import { onAuthStateChanged } from "firebase/auth";
+import { whenFirebaseReady } from "../../utils/firebaseLoader";
 import { countriesData } from "../../utils/countriesData";
 import { getAdminTestConfig } from "../../utils/testConfig";
 
 export default function Checkout() {
-  const { cartItems, discount, setDiscount } = useCart();
+  const { cartItems, discount, appliedOffer } = useCart();
 
   // Step Navigation
   const [step, setStep] = useState(1);
   const flowRef = useRef(null);
 
   // Auth State
-  const [currentUser, setCurrentUser] = useState(auth.currentUser);
-  const [authLoading, setAuthLoading] = useState(!auth.currentUser);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
+    let unsubscribe = null;
+    const cancelReady = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
+      if (!auth) {
+        setAuthLoading(false);
+        return;
+      }
+      setCurrentUser(auth.currentUser);
       setAuthLoading(false);
+      unsubscribe = onAuthStateChanged(auth, (user) => {
+        setCurrentUser(user);
+        setAuthLoading(false);
+      });
     });
-    return () => unsubscribe();
+    return () => {
+      cancelReady();
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   // Form State
@@ -89,9 +100,6 @@ export default function Checkout() {
   const [selectedShippingId, setSelectedShippingId] = useState(null);
   const [selectedShippingCost, setSelectedShippingCost] = useState(0);
   const [selectedShippingTitle, setSelectedShippingTitle] = useState("");
-
-  // Discount / Coupon State
-  const [appliedOffer, setAppliedOffer] = useState(null);
 
   // Identify which item gets the discount for UI display
   const discountedItemId = useMemo(() => {
@@ -209,6 +217,7 @@ export default function Checkout() {
         const { data, error } = await window.supabase
           .from("delivery_options")
           .select("id, name, cost, estimated_time, status")
+          .eq("status", "Active")
           .order("cost", { ascending: true });
 
         if (error) throw error;
@@ -230,71 +239,8 @@ export default function Checkout() {
   }, []);
 
   // ==========================================
-  // COUPON / DISCOUNT SYNC (Reactive)
+  // COUPON / DISCOUNT SYNC (Handled by CartContext)
   // ==========================================
-  useEffect(() => {
-    const t = setTimeout(() => {
-      try {
-        const savedOfferStr = localStorage.getItem("strideAppliedOffer");
-        if (savedOfferStr) setAppliedOffer(JSON.parse(savedOfferStr));
-      } catch {
-        /* ignore invalid saved offer */
-      }
-    }, 0);
-
-    const handleCouponApplied = (e) => {
-      const offer = e.detail.offer;
-      setAppliedOffer(offer);
-      if (offer) localStorage.setItem("strideAppliedOffer", JSON.stringify(offer));
-      else localStorage.removeItem("strideAppliedOffer");
-    };
-
-    window.addEventListener("couponApplied", handleCouponApplied);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener("couponApplied", handleCouponApplied);
-    };
-  }, []);
-
-  // 3. Reactive Discount Calculation
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (!appliedOffer || cartItems.length === 0) {
-        if (discount !== 0) {
-          setDiscount(0);
-          localStorage.setItem("strideDiscount", "0");
-        }
-        return;
-      }
-
-      let calculatedDiscount = 0;
-
-      if (appliedOffer.type === "coupon") {
-        let mostExpensiveItem = cartItems[0];
-        cartItems.forEach((item) => {
-          if (item.price > mostExpensiveItem.price) mostExpensiveItem = item;
-        });
-        calculatedDiscount = mostExpensiveItem.price * (appliedOffer.discount_percentage / 100);
-      } else if (appliedOffer.type === "product") {
-        const targetItem = cartItems.find((item) => item.id === appliedOffer.target_product_id);
-        if (!targetItem) {
-          setAppliedOffer(null);
-          localStorage.removeItem("strideAppliedOffer");
-          setDiscount(0);
-          localStorage.setItem("strideDiscount", "0");
-          if (window.showToast) window.showToast("Coupon removed: linked product is no longer in cart.", "info");
-          return;
-        }
-        calculatedDiscount = targetItem.price * targetItem.quantity * (appliedOffer.discount_percentage / 100);
-      }
-
-      if (Math.abs(discount - calculatedDiscount) > 0.01) {
-        setDiscount(calculatedDiscount);
-        localStorage.setItem("strideDiscount", calculatedDiscount.toString());
-      }
-    }, 0);
-    return () => clearTimeout(t);
-  }, [cartItems, appliedOffer, discount, setDiscount]);
 
   // ==========================================
   // HANDLERS
@@ -768,9 +714,7 @@ export default function Checkout() {
                               type="radio"
                               name="shipping-rate"
                               value={opt.cost}
-                              checked={
-                                selectedShippingCost === parseFloat(opt.cost)
-                              }
+                              checked={selectedShippingId === opt.id}
                               onChange={() => {
                                 setSelectedShippingId(opt.id);
                                 setSelectedShippingCost(parseFloat(opt.cost));

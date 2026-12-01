@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { sendPasswordResetEmail } from "firebase/auth";
+import { loadFirebase } from "../../utils/firebaseLoader";
 import SEO from "../../components/SEO/SEO";
 import styles from "./ForgotPassword.module.css";
 
@@ -17,11 +17,12 @@ export default function ForgotPassword() {
     setIsSubmitting(true);
 
     try {
-      if (!window.auth) {
+      const { auth, sendPasswordResetEmail } = await loadFirebase();
+      if (!auth) {
         throw new Error("Authentication system not ready.");
       }
 
-      await sendPasswordResetEmail(window.auth, email);
+      await sendPasswordResetEmail(auth, email);
 
       if (window.showToast) {
         window.showToast("Password reset link sent to your email!", "success");

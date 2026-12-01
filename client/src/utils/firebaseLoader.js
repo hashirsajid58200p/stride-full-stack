@@ -5,12 +5,27 @@ export function loadFirebase() {
     firebasePromise = Promise.all([
       import("../firebaseConfig"),
       import("firebase/auth"),
-    ]).then(([configMod, authMod]) => ({
-      auth: configMod.auth,
-      onAuthStateChanged: authMod.onAuthStateChanged,
-      onIdTokenChanged: authMod.onIdTokenChanged,
-      signOut: authMod.signOut,
-    }));
+    ]).then(([configMod, authMod]) => {
+      if (typeof window !== "undefined" && configMod.db) {
+        window.firebaseDb = configMod.db;
+      }
+      return {
+        auth: configMod.auth,
+        db: configMod.db,
+        googleProvider: configMod.googleProvider,
+        onAuthStateChanged: authMod.onAuthStateChanged,
+        onIdTokenChanged: authMod.onIdTokenChanged,
+        signOut: authMod.signOut,
+        signInWithEmailAndPassword: authMod.signInWithEmailAndPassword,
+        signInWithPopup: authMod.signInWithPopup,
+        createUserWithEmailAndPassword: authMod.createUserWithEmailAndPassword,
+        updateProfile: authMod.updateProfile,
+        sendPasswordResetEmail: authMod.sendPasswordResetEmail,
+        setPersistence: authMod.setPersistence,
+        browserLocalPersistence: authMod.browserLocalPersistence,
+        browserSessionPersistence: authMod.browserSessionPersistence,
+      };
+    });
   }
   return firebasePromise;
 }

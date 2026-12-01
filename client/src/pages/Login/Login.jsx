@@ -1,13 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
-import {
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  setPersistence,
-  browserLocalPersistence,
-  browserSessionPersistence,
-} from "firebase/auth";
+import { loadFirebase } from "../../utils/firebaseLoader";
+import { getSafeRedirectPath } from "../../utils/safeRedirect";
 import styles from "./Login.module.css";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import SEO from "../../components/SEO/SEO";
@@ -17,7 +12,17 @@ export default function Login() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectParam = searchParams.get("redirect");
+  const safeRedirect = redirectParam
+    ? getSafeRedirectPath(redirectParam, "/user-dashboard")
+    : null;
   const emailParam = searchParams.get("email");
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   const [formData, setFormData] = useState({
     email: emailParam || "",
@@ -77,12 +82,15 @@ export default function Login() {
         localStorage.setItem("userRole", "admin");
         if (window.showToast)
           window.showToast("Admin access verified! Opening Admin Control Center...", "success");
-        setTimeout(() => navigate("/admin-dashboard"), 1200);
+        redirectTimerRef.current = setTimeout(() => navigate("/admin-dashboard"), 1200);
       } else {
         localStorage.setItem("userRole", "client");
         if (window.showToast)
           window.showToast("Welcome back to Stride!", "success");
-        setTimeout(() => navigate(redirectParam || "/user-dashboard"), 1200);
+        redirectTimerRef.current = setTimeout(
+          () => navigate(safeRedirect || "/user-dashboard"),
+          1200,
+        );
       }
     } catch (error) {
       console.error("Verification Error:", error);
@@ -110,15 +118,22 @@ export default function Login() {
     setIsSubmitting(true);
 
     try {
-      if (!window.auth) throw new Error("Authentication system not ready.");
+      const {
+        auth,
+        setPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        signInWithEmailAndPassword,
+      } = await loadFirebase();
+      if (!auth) throw new Error("Authentication system not ready.");
 
       const persistenceType = formData.rememberMe
         ? browserLocalPersistence
         : browserSessionPersistence;
-      await setPersistence(window.auth, persistenceType);
+      await setPersistence(auth, persistenceType);
 
       const userCredential = await signInWithEmailAndPassword(
-        window.auth,
+        auth,
         formData.email,
         formData.password,
       );
@@ -160,12 +175,13 @@ export default function Login() {
     clearErrors();
     setIsSubmitting(true);
     try {
-      if (!window.auth || !window.googleProvider)
+      const { auth, googleProvider, signInWithPopup } = await loadFirebase();
+      if (!auth || !googleProvider)
         throw new Error("Google Auth not ready.");
 
       const userCredential = await signInWithPopup(
-        window.auth,
-        window.googleProvider,
+        auth,
+        googleProvider,
       );
       await processLoginResult(userCredential.user);
     } catch (error) {
@@ -293,8 +309,8 @@ export default function Login() {
               Don't have an account?{" "}
               <Link
                 to={
-                  redirectParam
-                    ? `/signup?redirect=${encodeURIComponent(redirectParam)}${formData.email ? `&email=${encodeURIComponent(formData.email)}` : ""}`
+                  safeRedirect
+                    ? `/signup?redirect=${encodeURIComponent(safeRedirect)}${formData.email ? `&email=${encodeURIComponent(formData.email)}` : ""}`
                     : "/signup"
                 }
               >

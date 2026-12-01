@@ -94,47 +94,6 @@ const vectorSearch = async (req, res) => {
 };
 
 /**
- * Synchronize a specific product's embedding
- * Protected by requireAuth, requireAdmin
- */
-const syncProductEmbedding = async (req, res) => {
-    try {
-        const { id } = req.params;
-        if (!id) return res.status(400).json({ error: "Product ID is required" });
-
-        // 1. Fetch current product data
-        const { data: product, error: fetchError } = await supabaseAdmin
-            .from('products')
-            .select('*')
-            .eq('id', id)
-            .maybeSingle();
-
-        if (fetchError || !product) {
-            return res.status(404).json({ error: "Product not found" });
-        }
-
-        // 2. Generate new embedding
-        const text = embeddingService.prepareProductText(product);
-        const embedding = await embeddingService.generateEmbedding(text);
-
-        // 3. Update DB
-        const { error: updateError } = await supabaseAdmin
-            .from('products')
-            .update({ embedding })
-            .eq('id', id);
-
-        if (updateError) throw updateError;
-
-        // Clear semantic search cache when products change
-        await redisService.delPattern('search:semantic:*');
-
-        res.status(200).json({ success: true, message: "Embedding synchronized" });
-    } catch (error) {
-        return sendError(res, 500, "Sync embedding failed", error);
-    }
-};
-
-/**
  * Create an authenticated product review (replaces direct anon DB inserts)
  */
 const createReview = async (req, res) => {
@@ -162,7 +121,10 @@ const createReview = async (req, res) => {
             .eq('id', id)
             .maybeSingle();
 
-        if (prodError || !product) {
+        if (prodError) {
+            return sendError(res, 500, "Failed to verify product", prodError);
+        }
+        if (!product) {
             return res.status(404).json({ error: "Product not found" });
         }
 
@@ -195,4 +157,4 @@ const createReview = async (req, res) => {
     }
 };
 
-module.exports = { vectorSearch, syncProductEmbedding, createReview };
+module.exports = { vectorSearch, createReview };

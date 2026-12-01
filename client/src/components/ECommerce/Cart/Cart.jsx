@@ -24,30 +24,39 @@ export default function Cart() {
   );
   const finalTotal = Math.max(0, subtotal - discount);
 
+  const cartItemNamesKey = cartItems.map((item) => item.name).sort().join("|");
+  const lastCartBrand =
+    cartItems.length > 0 ? cartItems[cartItems.length - 1].brand : "";
+
   // Fetch Recommendations from Supabase
   useEffect(() => {
-    const fetchRecs = async () => {
-      if (!window.supabase || cartItems.length === 0) return;
+    if (!isCartOpen) return;
+    if (!lastCartBrand) {
+      const clearTimer = setTimeout(() => setRecommendations([]), 0);
+      return () => clearTimeout(clearTimer);
+    }
 
-      const lastBrand = cartItems[cartItems.length - 1].brand;
+    const excludeNames = new Set(cartItemNamesKey ? cartItemNamesKey.split("|") : []);
+
+    const fetchRecs = async () => {
+      if (!window.supabase) return;
+
       const { data, error } = await window.supabase
         .from("products")
         .select("id, brand, name, price, main_image_url")
-        .eq("brand", lastBrand)
+        .eq("brand", lastCartBrand)
         .limit(10);
 
       if (!error && data) {
-        const filtered = data.filter(
-          (p) => !cartItems.some((item) => item.name === p.name),
-        );
+        const filtered = data.filter((p) => !excludeNames.has(p.name));
         setRecommendations(
           filtered.sort(() => 0.5 - Math.random()).slice(0, 4),
         );
       }
     };
 
-    if (isCartOpen) fetchRecs();
-  }, [isCartOpen, cartItems]);
+    fetchRecs();
+  }, [isCartOpen, lastCartBrand, cartItemNamesKey]);
 
   const scrollRecs = (direction) => {
     if (recTrackRef.current) {
@@ -98,7 +107,7 @@ export default function Cart() {
               <div className={styles["cart-body"]}>
                 {cartItems.map((item, index) => (
                   <div
-                    key={`${item.id}-${item.size}`}
+                    key={`${item.id}-${item.size}-${item.color || "Default"}`}
                     className={styles["cart-item"]}
                   >
                     <div className={styles["cart-item-image"]}>

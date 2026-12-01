@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
-import { signOut, onAuthStateChanged } from "firebase/auth";
-import { auth } from "../../firebaseConfig";
+import { signOut } from "firebase/auth";
+import { whenFirebaseReady } from "../../utils/firebaseLoader";
 import styles from "./AdminDashboard.module.css";
 import ProfileSettings from "../../components/ECommerce/ProfileSettings/ProfileSettings";
 import OverviewSection from "./sections/OverviewSection";
@@ -129,6 +129,43 @@ const getColorHexFallback = (colorStr) => {
   return "#808080";
 };
 
+function VariantImagePreview({ file, existingUrl, alt, className, onZoom, styles }) {
+  const [objectUrl, setObjectUrl] = useState(null);
+
+  useEffect(() => {
+    let url = null;
+    const t = setTimeout(() => {
+      if (file) {
+        url = URL.createObjectURL(file);
+        setObjectUrl(url);
+      } else {
+        setObjectUrl(null);
+      }
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [file]);
+
+  const resolvedSrc = file ? objectUrl : existingUrl;
+  if (!resolvedSrc) return null;
+
+  return (
+    <div
+      className={styles["media-preview-wrapper"]}
+      onClick={() => onZoom(resolvedSrc)}
+      title="Click to view enlarged image"
+    >
+      <img src={resolvedSrc} alt={alt} className={className} />
+      <div className={styles["preview-overlay"]}>
+        <i className="bi bi-arrows-fullscreen"></i>
+        <span>Zoom</span>
+      </div>
+    </div>
+  );
+}
+
 export default function AdminDashboard() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -156,7 +193,6 @@ export default function AdminDashboard() {
   // State: Analytics
   const [totalIncome, setTotalIncome] = useState(0);
   const [totalInventoryValue, setTotalInventoryValue] = useState(0);
-  const [lowStockCount, setLowStockCount] = useState(0);
   const [salesDataByDate, setSalesDataByDate] = useState({});
   const [chartTimeframe, setChartTimeframe] = useState("30d");
   const [authLoading, setAuthLoading] = useState(true);
@@ -230,6 +266,7 @@ export default function AdminDashboard() {
   const lineChartRef = useRef(null);
   const pieChartRef = useRef(null);
   const scrollRef = useRef(null);
+  const authRef = useRef(null);
 
   // Form States
   const [deliveryForm, setDeliveryForm] = useState({
@@ -295,19 +332,15 @@ export default function AdminDashboard() {
   useEffect(() => {
     const handleAuth = async (currentUser) => {
       if (currentUser) {
-        let role = localStorage.getItem("userRole");
-        if (role !== "admin") {
-          try {
-            const tokenResult = await currentUser.getIdTokenResult();
-            if (tokenResult.claims?.role === "admin") {
-              role = "admin";
-              localStorage.setItem("userRole", "admin");
-            }
-          } catch {
-            /* ignore token refresh failure */
-          }
+        let isAdminClaim = false;
+        try {
+          const tokenResult = await currentUser.getIdTokenResult();
+          isAdminClaim = tokenResult.claims?.role === "admin";
+          localStorage.setItem("userRole", isAdminClaim ? "admin" : "client");
+        } catch {
+          /* default non-admin */
         }
-        if (role !== "admin") {
+        if (!isAdminClaim) {
           navigate("/user-dashboard", { replace: true });
         } else {
           setUser(currentUser);
@@ -337,28 +370,14 @@ export default function AdminDashboard() {
             address: extraData.address || "",
           });
 
-          // Define global notification helper (proxied via admin backend for RLS security)
-          window.createNotification = async (type, title, message, relatedId = null) => {
-            try {
-              const headers = await getAuthHeaders();
-              if (!headers.Authorization) return;
-              await fetch(getApiUrl("/api/admin/notifications"), {
-                method: "POST",
-                headers,
-                body: JSON.stringify({
-                  type,
-                  title,
-                  message,
-                  related_id: relatedId,
-                }),
-              });
-            } catch (err) {
-              console.error("Global Notification Error:", err);
-            }
-          };
-
           const storedConfig = localStorage.getItem("stride_sidebar_filters");
-          if (storedConfig) setSidebarConfig(JSON.parse(storedConfig));
+          if (storedConfig) {
+            try {
+              setSidebarConfig(JSON.parse(storedConfig));
+            } catch {
+              /* ignore invalid sidebar filter json */
+            }
+          }
         }
         setAuthLoading(false);
       } else {
@@ -367,9 +386,21 @@ export default function AdminDashboard() {
       }
     };
 
-    const unsubscribe = onAuthStateChanged(auth, handleAuth);
-    return () => unsubscribe();
-  }, [navigate, getAuthHeaders]);
+    let unsubscribe = null;
+    const cancelReady = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
+      authRef.current = auth;
+      if (!auth) {
+        setAuthLoading(false);
+        return;
+      }
+      unsubscribe = onAuthStateChanged(auth, handleAuth);
+    });
+
+    return () => {
+      cancelReady();
+      if (unsubscribe) unsubscribe();
+    };
+  }, [navigate]);
 
   useEffect(() => {
     localStorage.setItem("stride_admin_test_config", JSON.stringify(testConfig));
@@ -460,14 +491,12 @@ export default function AdminDashboard() {
 
       // 2. Products & Inventory
       let invValue = 0;
-      let lowStock = 0;
       const processedProducts = (pData || []).map((p) => {
         let stock = 0;
         if (p.product_sizes) {
           stock = p.product_sizes.reduce((sum, s) => sum + s.stock_quantity, 0);
         }
         invValue += stock * p.price;
-        if (stock > 0 && stock < 10) lowStock++;
 
         let status = "In Stock";
         if (stock === 0) status = "Out of Stock";
@@ -476,7 +505,6 @@ export default function AdminDashboard() {
       });
       setProducts(processedProducts);
       setTotalInventoryValue(invValue);
-      setLowStockCount(lowStock);
 
       // 3. Deliveries
       if (dData) setDeliveries(dData);
@@ -641,6 +669,17 @@ export default function AdminDashboard() {
         });
       }
     }
+
+    return () => {
+      if (lineChartRef.current) {
+        lineChartRef.current.destroy();
+        lineChartRef.current = null;
+      }
+      if (pieChartRef.current) {
+        pieChartRef.current.destroy();
+        pieChartRef.current = null;
+      }
+    };
   }, [activeView, chartReady, salesDataByDate, chartTimeframe, products]);
 
   // ==========================================
@@ -660,7 +699,9 @@ export default function AdminDashboard() {
   };
 
   const handleLogout = () => {
-    signOut(window.auth).then(() => {
+    const activeAuth = authRef.current || window.auth;
+    if (!activeAuth) return;
+    signOut(activeAuth).then(() => {
       localStorage.removeItem("userRole");
       localStorage.removeItem("stride_admin_test_config");
       clearCachedActiveAvatar();
@@ -825,18 +866,17 @@ export default function AdminDashboard() {
         standardTags: stdTags,
       });
 
-      const blocks = (product.product_colors || []).map((pc) => {
+      const colorCount = Math.max(1, (product.product_colors || []).length);
+      const blocks = (product.product_colors || []).map((pc, colorIdx) => {
         const sizeMap = {};
         [7, 8, 9, 10, 11, 12].forEach((sz) => {
           const matching = product.product_sizes?.find(
             (s) => parseInt(s.size) === sz,
           );
           if (matching) {
-            // Estimate distribution across colors (Vanilla behavior)
-            sizeMap[sz] = Math.floor(
-              matching.stock_quantity /
-                Math.max(1, product.product_colors.length),
-            );
+            const base = Math.floor(matching.stock_quantity / colorCount);
+            const remainder = colorIdx === 0 ? matching.stock_quantity % colorCount : 0;
+            sizeMap[sz] = base + remainder;
           } else {
             sizeMap[sz] = null; // Unchecked
           }
@@ -1596,10 +1636,6 @@ export default function AdminDashboard() {
     }
   };
 
-  const editNotification = () => {
-    window.showToast("Notification editing is coming soon!", "info");
-  };
-
 
   const getPageTitle = () => {
     switch (activeView) {
@@ -1859,15 +1895,6 @@ export default function AdminDashboard() {
                             </strong>
                             <div className={styles["notif-actions"]}>
                               <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  editNotification(n.id);
-                                }}
-                                title="Edit"
-                              >
-                                <i className="bi bi-pencil"></i>
-                              </button>
-                              <button
                                 className={styles["btn-delete"]}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -1983,7 +2010,6 @@ export default function AdminDashboard() {
                 styles={styles}
                 totalInventoryValue={totalInventoryValue}
                 products={products}
-                lowStockCount={lowStockCount}
                 offers={offers}
                 totalIncome={totalIncome}
                 orders={orders}
@@ -2101,13 +2127,6 @@ export default function AdminDashboard() {
           MODALS
           ========================================== */}
 
-      <datalist id="brand-list">
-        {Array.from(new Set(products.map((p) => p.brand))).map((b) => (
-          <option key={b} value={b} />
-        ))}
-      </datalist>
-
-      {/* Product Add/Edit Modal */}
       {/* Product Add/Edit Modal */}
       <div
         className={`${styles["modal-overlay"]} ${activeModal === "product" ? styles.active : ""}`}
@@ -2291,31 +2310,14 @@ export default function AdminDashboard() {
                             </div>
                           ) : (block.file || block.existingUrl) ? (
                             <div className={styles["media-preview-container"]}>
-                              <div
-                                className={styles["media-preview-wrapper"]}
-                                onClick={() =>
-                                  setPreviewModalUrl(
-                                    block.file
-                                      ? URL.createObjectURL(block.file)
-                                      : block.existingUrl
-                                  )
-                                }
-                                title="Click to view enlarged image"
-                              >
-                                <img
-                                  src={
-                                    block.file
-                                      ? URL.createObjectURL(block.file)
-                                      : block.existingUrl
-                                  }
-                                  alt={`${block.color} Preview`}
-                                  className={styles["color-preview-image"]}
-                                />
-                                <div className={styles["preview-overlay"]}>
-                                  <i className="bi bi-arrows-fullscreen"></i>
-                                  <span>Zoom</span>
-                                </div>
-                              </div>
+                              <VariantImagePreview
+                                file={block.file}
+                                existingUrl={block.existingUrl}
+                                alt={`${block.color} Preview`}
+                                className={styles["color-preview-image"]}
+                                onZoom={setPreviewModalUrl}
+                                styles={styles}
+                              />
 
                               <div className={styles["media-info-actions"]}>
                                 <div className={styles["media-source-tag"]}>

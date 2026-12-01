@@ -15,6 +15,11 @@ yarn-error.log*
 .vscode
 .idea
 
+# Environment Secrets
+.env
+.env.*
+!.env.example
+
 # Documentation & Config
 README.md
 Dockerfile*

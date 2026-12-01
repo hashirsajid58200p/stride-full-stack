@@ -40,6 +40,7 @@ exports.getSitemap = async (req, res) => {
 
     if (error) {
       console.error("[Sitemap] Failed to query products:", error.message);
+      return res.status(500).send("Error generating sitemap");
     }
 
     // 3. Build XML String

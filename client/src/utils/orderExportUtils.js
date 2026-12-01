@@ -36,10 +36,19 @@ export const exportOrdersToCSV = (orders) => {
     return `"${safeStr.replace(/"/g, '""')}"`;
   };
 
+  const safeParseItems = (rawItems) => {
+    if (Array.isArray(rawItems)) return rawItems;
+    if (typeof rawItems !== "string" || !rawItems.trim()) return [];
+    try {
+      const parsed = JSON.parse(rawItems);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
   const rows = orders.map((order) => {
-    const items = Array.isArray(order.items)
-      ? order.items
-      : (typeof order.items === "string" ? JSON.parse(order.items || "[]") : []);
+    const items = safeParseItems(order.items);
 
     const itemsSummary = items
       .map((item) => `${item.name} (${item.color || "Default"} / Size ${item.size || "Standard"}) x${item.quantity || 1}`)
@@ -105,9 +114,16 @@ const escapeHtml = (val) => {
 export const printOrderInvoice = (order) => {
   if (!order) return;
 
-  const items = Array.isArray(order.items)
-    ? order.items
-    : (typeof order.items === "string" ? JSON.parse(order.items || "[]") : []);
+  const items = (() => {
+    if (Array.isArray(order.items)) return order.items;
+    if (typeof order.items !== "string" || !order.items.trim()) return [];
+    try {
+      const parsed = JSON.parse(order.items);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  })();
 
   const formattedDate = order.created_at
     ? new Date(order.created_at).toLocaleDateString("en-US", {

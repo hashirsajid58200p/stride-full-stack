@@ -43,20 +43,25 @@ exports.validateCoupon = async (req, res) => {
       return res.status(400).json({ error: "Valid discount code is required." });
     }
 
-    const { data: offer, error } = await supabaseAdmin
+    const { data: offers, error } = await supabaseAdmin
       .from("offers")
       .select("id, type, target_product_id, code, discount_percentage, usage_limit, valid_until, status")
       .ilike("code", trimmedCode)
       .eq("status", "Active")
-      .maybeSingle();
+      .limit(1);
 
     if (error) throw error;
+    const offer = Array.isArray(offers) ? offers[0] : null;
     if (!offer) {
       return res.status(404).json({ error: "Invalid or expired discount code." });
     }
 
     if (!isOfferCurrentlyValid(offer)) {
       return res.status(400).json({ error: "This discount code has expired." });
+    }
+
+    if (offer.usage_limit !== null && offer.usage_limit !== undefined && Number(offer.usage_limit) <= 0) {
+      return res.status(400).json({ error: "This discount code has reached its usage limit." });
     }
 
     return res.status(200).json({

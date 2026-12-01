@@ -31,7 +31,14 @@ exports.getExchangeRate = async (req, res) => {
     // 2. Fetch from external API with encoded param
     const encodedSymbol = encodeURIComponent(cleanTarget);
     const url = `https://api.currencybeacon.com/v1/latest?api_key=${process.env.CURRENCY_BEACON_API_KEY}&base=USD&symbols=${encodedSymbol}`;
-    const response = await fetch(url);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
+    let response;
+    try {
+      response = await fetch(url, { signal: controller.signal });
+    } finally {
+      clearTimeout(timeoutId);
+    }
     
     if (!response.ok) {
       return res.status(200).json({ rate: 1, note: "API fallback" });
@@ -55,10 +62,8 @@ exports.getExchangeRate = async (req, res) => {
 
 exports.detectIp = async (req, res) => {
   try {
-    const rawForwarded = typeof req.headers["x-forwarded-for"] === "string"
-      ? req.headers["x-forwarded-for"].split(",")[0].trim()
-      : "";
-    let candidateIp = String(rawForwarded || req.ip || req.socket?.remoteAddress || "").trim();
+    // Use Express req.ip (respects trust proxy) rather than spoofable raw X-Forwarded-For header
+    let candidateIp = String(req.ip || req.socket?.remoteAddress || "").trim();
     if (candidateIp.startsWith("::ffff:")) {
       candidateIp = candidateIp.slice(7);
     }

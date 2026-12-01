@@ -5,14 +5,24 @@ import styles from "./Footer.module.css";
 export default function Footer() {
   const [currentYear] = useState(() => new Date().getFullYear());
   const [isHeartFilled, setIsHeartFilled] = useState(false);
-  const [accountRoute] = useState(() =>
+  const [accountRoute, setAccountRoute] = useState(() =>
     localStorage.getItem("userRole") === "admin"
       ? "/admin-dashboard?view=profile"
       : "/user-dashboard?view=profile"
   );
 
-  // Global toast fallback initialization
+  // Sync account route on auth/role changes & keep global toast helper initialized
   useEffect(() => {
+    const syncAccountRoute = () => {
+      setAccountRoute(
+        localStorage.getItem("userRole") === "admin"
+          ? "/admin-dashboard?view=profile"
+          : "/user-dashboard?view=profile",
+      );
+    };
+    window.addEventListener("stride_profile_updated", syncAccountRoute);
+    window.addEventListener("storage", syncAccountRoute);
+
     if (!window.showToast) {
       window.showToast = function (message) {
         const existingToast = document.querySelector(".toast");
@@ -44,28 +54,10 @@ export default function Footer() {
       };
     }
 
-    if (!window.observer) {
-      window.observerOptions = {
-        threshold: 0.1,
-        rootMargin: "0px 0px -50px 0px",
-      };
-
-      window.observer = new IntersectionObserver((entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.style.opacity = "1";
-            entry.target.style.transform = "translateY(0)";
-          }
-        });
-      }, window.observerOptions);
-    }
-
-    // Safety timeout to catch elements rendered slightly after mount
-    setTimeout(() => {
-      document.querySelectorAll(".product-card, .brand-card").forEach((el) => {
-        if (window.observer) window.observer.observe(el);
-      });
-    }, 100);
+    return () => {
+      window.removeEventListener("stride_profile_updated", syncAccountRoute);
+      window.removeEventListener("storage", syncAccountRoute);
+    };
   }, []);
 
   const toggleHeart = () => {

@@ -4,6 +4,16 @@ const { sendError } = require("../utils/safeError");
 
 const CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Smart Tracking Update:
  * Protected by requireAuth. Verifies that the authenticated caller owns the order or is an admin.
@@ -19,11 +29,14 @@ const getSmartTrackingUpdate = async (req, res) => {
     const cleanOrderId = String(orderId).trim();
     const { data: orderData, error: dbError } = await supabaseAdmin
       .from("orders")
-      .select("id, status, email, full_name")
+      .select("id, user_id, status, email, full_name")
       .eq("id", cleanOrderId)
       .maybeSingle();
 
-    if (dbError || !orderData) {
+    if (dbError) {
+      return sendError(res, 500, "Failed to verify order", dbError);
+    }
+    if (!orderData) {
       return res.status(404).json({ error: "Order not found" });
     }
 
@@ -49,8 +62,10 @@ const getSmartTrackingUpdate = async (req, res) => {
     let temp = "N/A";
 
     try {
-      const weatherResponse = await fetch(
-        `https://api.weatherapi.com/v1/current.json?key=${process.env.WEATHER_API_KEY}&q=${encodedCity}`
+      const weatherResponse = await fetchWithTimeout(
+        `https://api.weatherapi.com/v1/current.json?key=${process.env.WEATHER_API_KEY}&q=${encodedCity}`,
+        {},
+        5000
       );
       if (weatherResponse.ok) {
         const weatherData = await weatherResponse.json();
@@ -64,7 +79,7 @@ const getSmartTrackingUpdate = async (req, res) => {
     const systemPrompt = "You are the Stride Logistics Officer. Give a realistic, polite, reassuring order status delivery commentary under 45 words.";
     const userPrompt = `Current weather in ${sanitizedCity} is ${weatherDesc} with a temperature of ${temp}°C. Order #${orderData.id.substring(0, 8)} status is ${orderStatus}. Provide a brief delivery update.`;
 
-    const groqResponse = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    const groqResponse = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${process.env.GROQ_API_KEY}`,
@@ -78,7 +93,7 @@ const getSmartTrackingUpdate = async (req, res) => {
         ],
         max_tokens: 300,
       }),
-    });
+    }, 12000);
 
     if (!groqResponse.ok) {
       throw new Error("AI delivery assistant unavailable");
@@ -143,7 +158,7 @@ const generateProductImage = async (req, res) => {
       `[Studio Image Gen] Admin UID: ${req.user?.uid} (${req.user?.email}) generating image for "${shoeBrand} ${shoeName}" (${shoeColor})`
     );
 
-    const cfRes = await fetch(
+    const cfRes = await fetchWithTimeout(
       `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/run/${CLOUDFLARE_IMAGE_MODEL}`,
       {
         method: "POST",
@@ -152,7 +167,8 @@ const generateProductImage = async (req, res) => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ prompt, steps: 6 }),
-      }
+      },
+      25000
     );
 
     const contentType = cfRes.headers.get("content-type") || "";

@@ -358,11 +358,11 @@ export default function PrivacyPolicy() {
               understand how to manage your personal information, including
               access to and use by certain service providers, please visit{" "}
               <a
-                href="http://www.aboutads.info/choices"
+                href="https://www.aboutads.info/choices"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                http://www.aboutads.info/choices
+                https://www.aboutads.info/choices
               </a>
               .
             </p>
@@ -416,7 +416,7 @@ export default function PrivacyPolicy() {
               about you and your activity through the use of cookies, tracking
               pixels, and other Tools. For information about DNT, visit{" "}
               <a
-                href="http://www.allaboutdnt.org"
+                href="https://www.allaboutdnt.org"
                 target="_blank"
                 rel="noopener noreferrer"
               >

@@ -18,6 +18,7 @@ export default function Products() {
   const { symbol } = useCurrency();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeCategory = searchParams.get("category") || "all";
+  const urlSearch = searchParams.get("search") || "";
 
   // Data State
   const [products, setProducts] = useState([]);
@@ -30,7 +31,12 @@ export default function Products() {
 
   // Sidebar Filters (Live applied)
   const [activeBrand, setActiveBrand] = useState("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(urlSearch);
+
+  useEffect(() => {
+    const t = setTimeout(() => setSearchQuery(urlSearch), 0);
+    return () => clearTimeout(t);
+  }, [urlSearch]);
   const [vectorResults, setVectorResults] = useState(null);
   const [isVectorLoading, setIsVectorLoading] = useState(false);
 
@@ -153,6 +159,7 @@ export default function Products() {
 
   const clearAllFilters = () => {
     searchParams.delete("category");
+    searchParams.delete("search");
     setSearchParams(searchParams);
     setActiveBrand("all");
     setSearchQuery("");
@@ -534,7 +541,10 @@ export default function Products() {
                   onChange={(e) =>
                     setDraftFilters({
                       ...draftFilters,
-                      minPrice: Math.abs(e.target.value) || "",
+                      minPrice:
+                        e.target.value === ""
+                          ? ""
+                          : String(Math.max(0, Number(e.target.value))),
                     })
                   }
                 />
@@ -548,7 +558,10 @@ export default function Products() {
                   onChange={(e) =>
                     setDraftFilters({
                       ...draftFilters,
-                      maxPrice: Math.abs(e.target.value) || "",
+                      maxPrice:
+                        e.target.value === ""
+                          ? ""
+                          : String(Math.max(0, Number(e.target.value))),
                     })
                   }
                 />

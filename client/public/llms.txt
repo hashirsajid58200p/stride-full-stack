@@ -9,7 +9,7 @@
 - [New Arrivals](https://stride-full-stack.vercel.app/products?category=new-arrival): Latest sneaker releases
 - [Men's Footwear](https://stride-full-stack.vercel.app/products?category=men): Men's athletic and casual sneakers
 - [Women's Footwear](https://stride-full-stack.vercel.app/products?category=women): Women's athletic and casual sneakers
-- [Product Search API](https://stride-full-stack.vercel.app/api/products/search-semantic): Semantic and keyword sneaker search endpoint (`?q=...`)
+- [Product Search API](https://stride-full-stack.vercel.app/api/products/search-semantic): Semantic and keyword sneaker search endpoint (`POST` JSON `{ "query": "..." }`)
 
 ## Store Policies & Support
 

@@ -1,11 +1,10 @@
-import { auth } from "../../firebaseConfig";
-import { onAuthStateChanged } from "firebase/auth";
 import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useCart } from "../../context/CartContext";
 import { useCurrency } from "../../context/CurrencyContext";
 import { getApiUrl } from "../../utils/apiConfig";
 import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
+import { loadFirebase, whenFirebaseReady } from "../../utils/firebaseLoader";
 import SEO from "../../components/SEO/SEO";
 import styles from "./OrderConfirmation.module.css";
 
@@ -13,16 +12,22 @@ export default function OrderConfirmation() {
   const [searchParams] = useSearchParams();
   const sessionId = searchParams.get("session_id");
   const orderId = searchParams.get("order_id");
-  const { setCartItems, setDiscount } = useCart();
+  const { clearCart } = useCart();
   const { formatPrice } = useCurrency();
 
-  const [currentUser, setCurrentUser] = useState(auth?.currentUser || null);
+  const [currentUser, setCurrentUser] = useState(null);
 
   useEffect(() => {
-    if (auth) {
-      const unsub = onAuthStateChanged(auth, (u) => setCurrentUser(u));
-      return () => unsub();
-    }
+    let unsub = null;
+    const cancelReady = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
+      if (!auth) return;
+      setCurrentUser(auth.currentUser);
+      unsub = onAuthStateChanged(auth, (u) => setCurrentUser(u));
+    });
+    return () => {
+      cancelReady();
+      if (unsub) unsub();
+    };
   }, []);
 
   // 1. Retrieve any freshly cached checkout data from client storage
@@ -87,14 +92,11 @@ export default function OrderConfirmation() {
     let isMounted = true;
     let pollCount = 0;
     const maxPolls = 8;
+    let pollTimer = null;
 
     const initClearTimer = setTimeout(() => {
       if (!isMounted) return;
-      setCartItems([]);
-      setDiscount(0);
-      localStorage.removeItem("strideCart");
-      localStorage.removeItem("strideDiscount");
-      localStorage.removeItem("strideAppliedOffer");
+      clearCart();
       localStorage.removeItem("strideGuestInfo");
       if (!sessionId) {
         setOrderState((prev) => ({ ...prev, loading: false }));
@@ -113,7 +115,9 @@ export default function OrderConfirmation() {
         const statusEndpoint = orderId
           ? `/api/payments/session/${sessionId}?order_id=${encodeURIComponent(orderId)}`
           : `/api/payments/session/${sessionId}`;
-        const idToken = auth?.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+        const fb = await loadFirebase().catch(() => null);
+        const activeUser = fb?.auth?.currentUser || window.auth?.currentUser;
+        const idToken = activeUser ? await activeUser.getIdToken().catch(() => null) : null;
         const response = await fetch(
           getApiUrl(statusEndpoint),
           idToken ? { headers: { Authorization: `Bearer ${idToken}` } } : undefined
@@ -165,7 +169,7 @@ export default function OrderConfirmation() {
         // If order is still being finalized, poll briefly
         if (pollCount < maxPolls) {
           pollCount++;
-          setTimeout(fetchServerOrder, 1200);
+          pollTimer = setTimeout(fetchServerOrder, 1200);
         } else {
           if (isMounted) {
             setOrderState((prev) => ({
@@ -200,9 +204,10 @@ export default function OrderConfirmation() {
     return () => {
       isMounted = false;
       clearTimeout(initClearTimer);
+      if (pollTimer) clearTimeout(pollTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, setCartItems, setDiscount]);
+  }, [sessionId, orderId, clearCart]);
 
   return (
     <main className={styles["confirmation-page-wrapper"]}>

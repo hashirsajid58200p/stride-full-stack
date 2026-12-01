@@ -56,5 +56,3 @@ export function useUserRole() {
 
   return { role, isAdmin, loading, user };
 }
-
-export default useUserRole;

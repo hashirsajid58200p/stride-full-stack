@@ -69,12 +69,12 @@ resource "aws_security_group" "instance" {
     security_groups = [aws_security_group.alb.id]
   }
 
-  # Allow intra-instance communication (e.g., redis or container inter-talk)
+  # Allow intra-instance Redis communication only
   ingress {
-    description = "Allow internal instance self communication"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
+    description = "Allow internal instance Redis communication"
+    from_port   = 6379
+    to_port     = 6379
+    protocol    = "tcp"
     self        = true
   }
 

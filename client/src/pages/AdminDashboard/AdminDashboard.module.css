@@ -1631,6 +1631,22 @@ select.custom-select-arrow {
   transform: none;
 }
 
+.ai-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: aiSpin 0.8s linear infinite;
+}
+
+@keyframes aiSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 
 /* Color removal cross */
 .remove-color-btn {

@@ -124,23 +124,35 @@ export default function Home() {
 
         if (data && data.length > 0) {
           try {
-            const historyKey = "stride_view_history";
-            const existing = localStorage.getItem(historyKey);
-            const history = existing ? JSON.parse(existing) : [];
+            let history = [];
+            try {
+              const existing = localStorage.getItem("stride_view_history");
+              const parsed = existing ? JSON.parse(existing) : [];
+              if (Array.isArray(parsed)) history = parsed;
+            } catch {
+              history = [];
+            }
 
             if (history.length === 0) {
               // Fallback to random if first-time user with no history
-              const shuffled = data.sort(() => 0.5 - Math.random());
+              const shuffled = [...data].sort(() => 0.5 - Math.random());
               setFeaturedProducts(shuffled.slice(0, 6));
             } else {
+              const parseTags = (tags) =>
+                typeof tags === "string"
+                  ? tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean)
+                  : [];
+
               // 1. Build User Preferences Profile based on history
               const brandCounts = {};
-              const categoryCounts = {};
+              const tagCounts = {};
               let totalPrice = 0;
 
               history.forEach((p) => {
                 if (p.brand) brandCounts[p.brand] = (brandCounts[p.brand] || 0) + 1;
-                if (p.category) categoryCounts[p.category] = (categoryCounts[p.category] || 0) + 1;
+                parseTags(p.tags).forEach((t) => {
+                  tagCounts[t] = (tagCounts[t] || 0) + 1;
+                });
                 totalPrice += p.price || 0;
               });
 
@@ -156,10 +168,10 @@ export default function Home() {
                   score += brandCounts[product.brand] * 3;
                 }
 
-                // Category match weighting (+3 points per past view)
-                if (product.category && categoryCounts[product.category]) {
-                  score += categoryCounts[product.category] * 3;
-                }
+                // Tag match weighting (+2 points per past view)
+                parseTags(product.tags).forEach((t) => {
+                  if (tagCounts[t]) score += tagCounts[t] * 2;
+                });
 
                 // Price proximity weighting (max +4 points)
                 if (product.price && avgPrice > 0) {
@@ -185,7 +197,7 @@ export default function Home() {
             }
           } catch (err) {
             console.error("AI recommendation engine failed, fallback to random:", err);
-            const shuffled = data.sort(() => 0.5 - Math.random());
+            const shuffled = [...data].sort(() => 0.5 - Math.random());
             setFeaturedProducts(shuffled.slice(0, 6));
           }
         }
@@ -314,6 +326,8 @@ export default function Home() {
     const rows = [brandRow1Ref.current, brandRow2Ref.current, brandRow3Ref.current];
     const animationFrames = [];
     const eventCleanups = [];
+    const timers = [];
+    let isDisposed = false;
 
     rows.forEach((row, index) => {
       if (!row) return;
@@ -324,7 +338,8 @@ export default function Home() {
       row.style.cursor = "default";
 
       // Delay ensures DOM is painted and scrollWidth is accurate
-      setTimeout(() => {
+      const initTimer = setTimeout(() => {
+        if (isDisposed) return;
         const halfWidth = track.scrollWidth / 2;
         const speedAmt = halfWidth / (200 * 60);
         const speeds = [-speedAmt, speedAmt, -speedAmt];
@@ -369,6 +384,7 @@ export default function Home() {
         });
 
         function autoScroll() {
+          if (isDisposed) return;
           if (!isPaused) {
             currentScroll += speed;
             if (speed > 0 && currentScroll >= halfWidth) {
@@ -382,9 +398,12 @@ export default function Home() {
         }
         animationFrames[index] = requestAnimationFrame(autoScroll);
       }, 200);
+      timers.push(initTimer);
     });
 
     return () => {
+      isDisposed = true;
+      timers.forEach((timerId) => clearTimeout(timerId));
       animationFrames.forEach((frame) => cancelAnimationFrame(frame));
       eventCleanups.forEach((cleanup) => cleanup());
     };

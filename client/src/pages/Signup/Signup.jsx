@@ -1,11 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import {
-  createUserWithEmailAndPassword,
-  signInWithPopup,
-  updateProfile,
-} from "firebase/auth";
-import { getDatabase, ref, set, get } from "firebase/database";
+import { ref, set, get } from "firebase/database";
+import { loadFirebase } from "../../utils/firebaseLoader";
+import { getSafeRedirectPath } from "../../utils/safeRedirect";
 import styles from "./Signup.module.css";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import CustomSelect from "../../components/UI/CustomSelect/CustomSelect";
@@ -16,7 +13,17 @@ export default function Signup() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectParam = searchParams.get("redirect");
+  const safeRedirect = redirectParam
+    ? getSafeRedirectPath(redirectParam, "/user-dashboard")
+    : null;
   const emailParam = searchParams.get("email");
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   const [formData, setFormData] = useState({
     fullName: "",
@@ -55,14 +62,15 @@ export default function Signup() {
     }
 
     setIsSubmitting(true);
-    const db = getDatabase();
 
     try {
-      if (!window.auth) throw new Error("Authentication system not ready.");
+      const { auth, db, createUserWithEmailAndPassword, updateProfile } =
+        await loadFirebase();
+      if (!auth || !db) throw new Error("Authentication system not ready.");
 
       // 1. Create User
       const userCredential = await createUserWithEmailAndPassword(
-        window.auth,
+        auth,
         formData.email,
         formData.password,
       );
@@ -106,10 +114,10 @@ export default function Signup() {
         window.showToast("Account created successfully!", "success");
 
       // 5. Redirect preserving login query parameters
-      const targetLoginUrl = redirectParam
-        ? `/login?redirect=${encodeURIComponent(redirectParam)}&email=${encodeURIComponent(formData.email)}`
+      const targetLoginUrl = safeRedirect
+        ? `/login?redirect=${encodeURIComponent(safeRedirect)}&email=${encodeURIComponent(formData.email)}`
         : "/login";
-      setTimeout(() => navigate(targetLoginUrl), 2000);
+      redirectTimerRef.current = setTimeout(() => navigate(targetLoginUrl), 2000);
     } catch (error) {
       console.error("Signup Error:", error);
       let errorMessage = "Failed to create account.";
@@ -128,15 +136,15 @@ export default function Signup() {
 
   const handleGoogleSignup = async () => {
     setIsSubmitting(true);
-    const db = getDatabase();
 
     try {
-      if (!window.auth || !window.googleProvider)
+      const { auth, db, googleProvider, signInWithPopup } = await loadFirebase();
+      if (!auth || !db || !googleProvider)
         throw new Error("Google Auth not ready.");
 
       const userCredential = await signInWithPopup(
-        window.auth,
-        window.googleProvider,
+        auth,
+        googleProvider,
       );
       const user = userCredential.user;
 
@@ -155,10 +163,10 @@ export default function Signup() {
 
       if (window.showToast)
         window.showToast("Google account linked successfully!", "success");
-      const targetLoginUrl = redirectParam
-        ? `/login?redirect=${encodeURIComponent(redirectParam)}&email=${encodeURIComponent(formData.email)}`
+      const targetLoginUrl = safeRedirect
+        ? `/login?redirect=${encodeURIComponent(safeRedirect)}&email=${encodeURIComponent(formData.email)}`
         : "/login";
-      setTimeout(() => navigate(targetLoginUrl), 2000);
+      redirectTimerRef.current = setTimeout(() => navigate(targetLoginUrl), 2000);
     } catch (error) {
       console.error("Google Signup Error:", error);
       if (window.showToast) window.showToast("Google Sign-Up failed", "error");
@@ -317,8 +325,8 @@ export default function Signup() {
               Already have an account?{" "}
               <Link
                 to={
-                  redirectParam
-                    ? `/login?redirect=${encodeURIComponent(redirectParam)}${formData.email ? `&email=${encodeURIComponent(formData.email)}` : ""}`
+                  safeRedirect
+                    ? `/login?redirect=${encodeURIComponent(safeRedirect)}${formData.email ? `&email=${encodeURIComponent(formData.email)}` : ""}`
                     : "/login"
                 }
               >

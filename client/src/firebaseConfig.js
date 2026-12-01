@@ -5,7 +5,6 @@ import {
   onAuthStateChanged,
 } from "firebase/auth";
 import { getDatabase } from "firebase/database";
-import { supabase } from "./supabaseClient";
 
 // Vite uses import.meta.env to access .env variables
 const firebaseConfig = {
@@ -43,4 +42,4 @@ window.onAuthStateChanged = onAuthStateChanged;
 // Dispatch event
 window.dispatchEvent(new Event("firebaseInitialized"));
 
-export { auth, db, supabase, googleProvider };
+export { auth, db, googleProvider };

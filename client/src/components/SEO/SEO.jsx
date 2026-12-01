@@ -59,7 +59,7 @@ const SEO = ({
       {/* Structured Data (JSON-LD) */}
       {jsonLd && (
         <script type="application/ld+json">
-          {JSON.stringify(jsonLd)}
+          {JSON.stringify(jsonLd).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")}
         </script>
       )}
     </Helmet>

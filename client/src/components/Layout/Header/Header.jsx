@@ -179,10 +179,15 @@ export default function Header() {
       }
 
       try {
+        const safeFilterQuery = query.replace(/[,()*\\"]/g, " ").trim();
+        if (!safeFilterQuery) {
+          setSearchResults([]);
+          return;
+        }
         const { data, error } = await window.supabase
           .from("products")
           .select("id, name, brand, price, main_image_url")
-          .or(`name.ilike.%${query}%,brand.ilike.%${query}%`)
+          .or(`name.ilike.%${safeFilterQuery}%,brand.ilike.%${safeFilterQuery}%`)
           .limit(6);
 
         if (error) throw error;
@@ -212,15 +217,20 @@ export default function Header() {
 
   // --- HANDLERS ---
   const handleMobileMenu = () => {
-    setIsMobileMenuOpen(!isMobileMenuOpen);
-    document.body.style.overflow = !isMobileMenuOpen ? "hidden" : "";
+    setIsMobileMenuOpen((prev) => !prev);
   };
 
   const handleSearchModal = (isOpen) => {
     setIsSearchOpen(isOpen);
-    document.body.style.overflow = isOpen ? "hidden" : "";
     if (!isOpen) setSearchQuery("");
   };
+
+  useEffect(() => {
+    document.body.style.overflow = isMobileMenuOpen || isSearchOpen ? "hidden" : "";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [isMobileMenuOpen, isSearchOpen]);
 
   useEffect(() => {
     if (!isSearchOpen) return;

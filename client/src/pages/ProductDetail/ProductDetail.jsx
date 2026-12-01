@@ -11,6 +11,8 @@ import { useCurrency } from "../../context/CurrencyContext";
 import { useOffers } from "../../context/OfferContext";
 import { getAdminTestConfig } from "../../utils/testConfig";
 import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
+import { WishlistEngine } from "../../utils/wishlistEngine";
+import { loadFirebase, whenFirebaseReady } from "../../utils/firebaseLoader";
 
 const getColorHexFallback = (colorStr) => {
   const str = colorStr.toLowerCase().replace(/\s|-/g, "");
@@ -315,33 +317,49 @@ export default function ProductDetail() {
 
         if (relatedPool && relatedPool.length > 0) {
           try {
-            const historyKey = "stride_view_history";
-            const existing = localStorage.getItem(historyKey);
-            const history = existing ? JSON.parse(existing) : [];
+            let history = [];
+            try {
+              const existing = localStorage.getItem("stride_view_history");
+              const parsed = existing ? JSON.parse(existing) : [];
+              if (Array.isArray(parsed)) history = parsed;
+            } catch {
+              history = [];
+            }
+
+            const parseTags = (tags) =>
+              typeof tags === "string"
+                ? tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean)
+                : [];
+            const currentTags = new Set(parseTags(data.tags));
 
             // 1. Build User Preferences Profile from history
             const brandCounts = {};
-            const categoryCounts = {};
+            const tagCounts = {};
             history.forEach((p) => {
               if (p.brand) brandCounts[p.brand] = (brandCounts[p.brand] || 0) + 1;
-              if (p.category) categoryCounts[p.category] = (categoryCounts[p.category] || 0) + 1;
+              parseTags(p.tags).forEach((t) => {
+                tagCounts[t] = (tagCounts[t] || 0) + 1;
+              });
             });
             const historyIds = new Set(history.map((p) => p.id));
 
             // 2. Score each candidate product in the pool
             const scoredRelated = relatedPool.map((product) => {
               let score = 0;
+              const pTags = parseTags(product.tags);
 
-              // Context Match: Same Category or Same Brand as CURRENT product (primary weight)
-              if (product.category && product.category === data.category) score += 6;
+              // Context Match: Shared tags or Same Brand as CURRENT product (primary weight)
+              let currentTagMatches = 0;
+              pTags.forEach((t) => {
+                if (currentTags.has(t)) currentTagMatches++;
+                if (tagCounts[t]) score += tagCounts[t] * 1.2;
+              });
+              score += Math.min(6, currentTagMatches * 3);
               if (product.brand && product.brand === data.brand) score += 6;
 
-              // History Match: User's general brand / category interest (+1.5 points per past view)
+              // History Match: User's general brand interest (+1.5 points per past view)
               if (product.brand && brandCounts[product.brand]) {
                 score += brandCounts[product.brand] * 1.5;
-              }
-              if (product.category && categoryCounts[product.category]) {
-                score += categoryCounts[product.category] * 1.5;
               }
 
               // Price proximity to CURRENT product (max +4 points)
@@ -442,39 +460,24 @@ export default function ProductDetail() {
   // 2. Wishlist Sync
   const checkWishlistStatus = useCallback(() => {
     if (!product || !activeColor) return;
-    let wished;
-    if (window.WishlistEngine) {
-      wished = window.WishlistEngine.isSpecificWished(
-        product.id,
-        activeColor.name,
-      );
-    } else {
-      const key =
-        window.auth && window.auth.currentUser
-          ? `strideWishlist_${window.auth.currentUser.uid}`
-          : "strideWishlist_guest";
-      const list = JSON.parse(localStorage.getItem(key)) || [];
-      const targetId =
-        `${product.id}|${activeColor.name === "Default" ? "Default" : activeColor.name}`.toLowerCase();
-      wished = list.some((item) => String(item.id).toLowerCase() === targetId);
-    }
-    setIsWished(wished);
+    setIsWished(WishlistEngine.isSpecificWished(product.id, activeColor.name));
   }, [product, activeColor]);
 
   useEffect(() => {
     const t = setTimeout(checkWishlistStatus, 0);
     window.addEventListener("wishlistUpdated", checkWishlistStatus);
-    
-    const authListener = () => checkWishlistStatus();
-    if (window.auth && typeof window.onAuthStateChanged === "function") {
-      window.onAuthStateChanged(window.auth, authListener);
-    } else {
-      window.addEventListener("firebaseInitialized", authListener);
-    }
+
+    let authUnsub = null;
+    const cancelReady = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
+      if (!auth) return;
+      authUnsub = onAuthStateChanged(auth, () => checkWishlistStatus());
+    });
+
     return () => {
       clearTimeout(t);
+      cancelReady();
+      if (authUnsub) authUnsub();
       window.removeEventListener("wishlistUpdated", checkWishlistStatus);
-      window.removeEventListener("firebaseInitialized", authListener);
     };
   }, [checkWishlistStatus]);
 
@@ -500,12 +503,16 @@ export default function ProductDetail() {
     }, 250);
   };
 
-  const handleWishlistClick = (e) => {
+  const handleWishlistClick = async (e) => {
     e.preventDefault();
-    const isLoggedIn =
-      localStorage.getItem("userRole") ||
-      (window.auth && window.auth.currentUser);
-    if (!isLoggedIn) {
+    let hasUser =
+      Boolean(localStorage.getItem("userRole")) ||
+      Boolean(window.auth && window.auth.currentUser);
+    if (!hasUser) {
+      const fb = await loadFirebase().catch(() => null);
+      hasUser = Boolean(fb?.auth?.currentUser);
+    }
+    if (!hasUser) {
       navigate("/login");
       return;
     }
@@ -520,14 +527,12 @@ export default function ProductDetail() {
       }
     }
 
-    if (window.WishlistEngine) {
-      const isNowWished = window.WishlistEngine.toggleSpecific(
-        product,
-        activeColor.name,
-        mainImage,
-      );
-      setIsWished(isNowWished);
-    }
+    const isNowWished = WishlistEngine.toggleSpecific(
+      product,
+      activeColor.name,
+      mainImage,
+    );
+    setIsWished(isNowWished);
   };
 
   const processAddToCart = () => {
@@ -537,7 +542,13 @@ export default function ProductDetail() {
       return false;
     }
 
-    let cartData = JSON.parse(localStorage.getItem("strideCart")) || [];
+    let cartData = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem("strideCart") || "[]");
+      if (Array.isArray(parsed)) cartData = parsed;
+    } catch {
+      cartData = [];
+    }
 
     // Check if exactly this variant exists
     const existingIndex = cartData.findIndex(

@@ -76,15 +76,24 @@ function isSafeImageInput(url) {
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host || !host.includes(".")) return false;
     if (
       host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host === "::" ||
       host === "::1" ||
+      host.startsWith("::ffff:") ||
+      /^(fc|fd|fe[89ab])/i.test(host) ||
+      /^0\./.test(host) ||
       /^127\./.test(host) ||
       /^10\./.test(host) ||
       /^192\.168\./.test(host) ||
       /^169\.254\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      /^(0x[0-9a-f]+|\d+)$/i.test(host)
     ) {
       return false;
     }
@@ -104,25 +113,20 @@ async function ensureCloudinaryImage(imageUrl, fallbackSlug = "product") {
     throw new Error("Invalid or unsafe image URL supplied");
   }
 
-  try {
-    const sanitizedSlug = (fallbackSlug || "product")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-    const publicId = `${sanitizedSlug}-${Date.now()}`;
+  const sanitizedSlug = (fallbackSlug || "product")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const publicId = `${sanitizedSlug}-${Date.now()}`;
 
-    console.log(`[Admin Save Product] Persisting external/AI image to Cloudinary: ${publicId}`);
-    const uploadResult = await cloudinary.uploader.upload(imageUrl, {
-      folder: "stride/products",
-      asset_folder: "stride/products",
-      public_id: publicId,
-      overwrite: true,
-    });
-    return uploadResult.secure_url;
-  } catch (err) {
-    console.error(`[Admin Save Product] Cloudinary upload failed:`, err.message);
-    return imageUrl;
-  }
+  console.log(`[Admin Save Product] Persisting external/AI image to Cloudinary: ${publicId}`);
+  const uploadResult = await cloudinary.uploader.upload(imageUrl, {
+    folder: "stride/products",
+    asset_folder: "stride/products",
+    public_id: publicId,
+    overwrite: true,
+  });
+  return uploadResult.secure_url;
 }
 
 
@@ -172,33 +176,40 @@ exports.createProduct = async (req, res) => {
 
     const productId = newProd.id;
 
-    // 2. Insert colors (ensuring any external/AI images are stored in Cloudinary)
-    if (Array.isArray(colors) && colors.length > 0) {
-      const colorInserts = [];
-      for (const c of colors) {
-        const colorImageUrl = await ensureCloudinaryImage(
-          c.image_url,
-          `${baseSlug}-${c.color_name || "color"}`
-        );
-        colorInserts.push({
-          product_id: productId,
-          color_name: c.color_name,
-          image_url: colorImageUrl || "",
-        });
+    try {
+      // 2. Insert colors (ensuring any external/AI images are stored in Cloudinary)
+      if (Array.isArray(colors) && colors.length > 0) {
+        const colorInserts = [];
+        for (const c of colors) {
+          const colorImageUrl = await ensureCloudinaryImage(
+            c.image_url,
+            `${baseSlug}-${c.color_name || "color"}`
+          );
+          colorInserts.push({
+            product_id: productId,
+            color_name: c.color_name,
+            image_url: colorImageUrl || "",
+          });
+        }
+        const { error: colorErr } = await supabaseAdmin.from("product_colors").insert(colorInserts);
+        if (colorErr) throw colorErr;
       }
-      const { error: colorErr } = await supabaseAdmin.from("product_colors").insert(colorInserts);
-      if (colorErr) throw colorErr;
-    }
 
-    // 3. Insert sizes
-    if (Array.isArray(sizes) && sizes.length > 0) {
-      const sizeInserts = sizes.map((s) => ({
-        product_id: productId,
-        size: s.size,
-        stock_quantity: Math.max(0, parseInt(s.stock_quantity, 10) || 0),
-      }));
-      const { error: sizeErr } = await supabaseAdmin.from("product_sizes").insert(sizeInserts);
-      if (sizeErr) throw sizeErr;
+      // 3. Insert sizes
+      if (Array.isArray(sizes) && sizes.length > 0) {
+        const sizeInserts = sizes.map((s) => ({
+          product_id: productId,
+          size: s.size,
+          stock_quantity: Math.max(0, parseInt(s.stock_quantity, 10) || 0),
+        }));
+        const { error: sizeErr } = await supabaseAdmin.from("product_sizes").insert(sizeInserts);
+        if (sizeErr) throw sizeErr;
+      }
+    } catch (childErr) {
+      await supabaseAdmin.from("product_colors").delete().eq("product_id", productId);
+      await supabaseAdmin.from("product_sizes").delete().eq("product_id", productId);
+      await supabaseAdmin.from("products").delete().eq("id", productId);
+      throw childErr;
     }
 
     // 4. Create notification if provided
@@ -234,6 +245,17 @@ exports.updateProduct = async (req, res) => {
 
     if (!id) return res.status(400).json({ error: "Product ID is required" });
 
+    const { data: existingProd, error: fetchProdErr } = await supabaseAdmin
+      .from("products")
+      .select("id, name, brand, description, tags")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (fetchProdErr) throw fetchProdErr;
+    if (!existingProd) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+
     // 1. Update allowlisted product details
     const productUpdateData = pickFields(product, ALLOWED_PRODUCT_FIELDS);
     if (productUpdateData.price !== undefined) {
@@ -243,7 +265,9 @@ exports.updateProduct = async (req, res) => {
       }
       productUpdateData.price = parsedPrice;
     }
-    const baseSlug = `${productUpdateData.brand || "product"}-${productUpdateData.name || id}`;
+    const effectiveBrand = productUpdateData.brand || existingProd.brand || "product";
+    const effectiveName = productUpdateData.name || existingProd.name || id;
+    const baseSlug = `${effectiveBrand}-${effectiveName}`;
     if (productUpdateData.main_image_url) {
       productUpdateData.main_image_url = await ensureCloudinaryImage(
         productUpdateData.main_image_url,
@@ -251,22 +275,35 @@ exports.updateProduct = async (req, res) => {
       );
     }
 
-    try {
-      const text = embeddingService.prepareProductText(productUpdateData);
-      const embedding = await embeddingService.generateEmbedding(text);
-      if (embedding) {
-        productUpdateData.embedding = embedding;
-      }
-    } catch (e) {}
+    if (
+      productUpdateData.name !== undefined ||
+      productUpdateData.brand !== undefined ||
+      productUpdateData.description !== undefined ||
+      productUpdateData.tags !== undefined
+    ) {
+      try {
+        const mergedForEmbedding = { ...existingProd, ...productUpdateData };
+        const text = embeddingService.prepareProductText(mergedForEmbedding);
+        const embedding = await embeddingService.generateEmbedding(text);
+        if (embedding) {
+          productUpdateData.embedding = embedding;
+        }
+      } catch (e) {}
+    }
 
-    const { data: updatedProd, error: prodErr } = await supabaseAdmin
-      .from("products")
-      .update(productUpdateData)
-      .eq("id", id)
-      .select()
-      .single();
+    let updatedProd = existingProd;
+    if (Object.keys(productUpdateData).length > 0) {
+      const { data, error: prodErr } = await supabaseAdmin
+        .from("products")
+        .update(productUpdateData)
+        .eq("id", id)
+        .select()
+        .maybeSingle();
 
-    if (prodErr) throw prodErr;
+      if (prodErr) throw prodErr;
+      if (!data) return res.status(404).json({ error: "Product not found" });
+      updatedProd = data;
+    }
 
     // 2. Sync colors (prepare new rows first before replacing existing rows)
     if (Array.isArray(colors)) {
@@ -333,7 +370,7 @@ exports.deleteProduct = async (req, res) => {
       .select("image_url")
       .eq("product_id", id);
 
-    // Step 2: Extract Cloudinary public IDs and destroy assets
+    // Step 2: Extract Cloudinary public IDs before deleting DB rows
     const imageUrls = new Set();
     if (product?.main_image_url) imageUrls.add(product.main_image_url);
     if (Array.isArray(colors)) {
@@ -348,18 +385,7 @@ exports.deleteProduct = async (req, res) => {
       if (pid) publicIds.push(pid);
     }
 
-    if (publicIds.length > 0) {
-      console.log(`[Admin Delete Product] Removing ${publicIds.length} Cloudinary assets for product ${id}:`, publicIds);
-      for (const pid of publicIds) {
-        try {
-          await cloudinary.uploader.destroy(pid, { invalidate: true });
-        } catch (cErr) {
-          console.warn(`[Admin Delete Product] Cloudinary destroy failed for ${pid}:`, cErr.message);
-        }
-      }
-    }
-
-    // Step 3: Delete database records across all related tables
+    // Step 3: Delete database records across all related tables BEFORE destroying Cloudinary assets
     const childDeletes = await Promise.all([
       supabaseAdmin.from("reviews").delete().eq("product_id", id),
       supabaseAdmin.from("offers").delete().eq("target_product_id", id),
@@ -373,6 +399,17 @@ exports.deleteProduct = async (req, res) => {
 
     const { error } = await supabaseAdmin.from("products").delete().eq("id", id);
     if (error) throw error;
+
+    if (publicIds.length > 0) {
+      console.log(`[Admin Delete Product] Removing ${publicIds.length} Cloudinary assets for product ${id}:`, publicIds);
+      for (const pid of publicIds) {
+        try {
+          await cloudinary.uploader.destroy(pid, { invalidate: true });
+        } catch (cErr) {
+          console.warn(`[Admin Delete Product] Cloudinary destroy failed for ${pid}:`, cErr.message);
+        }
+      }
+    }
 
     await redisService.delPattern("search:semantic:*");
     await redisService.del("cache:sitemap:xml");
@@ -565,9 +602,10 @@ exports.updateOrderStatus = async (req, res) => {
       .update({ status, is_manual_override: true })
       .eq("id", id)
       .select()
-      .single();
+      .maybeSingle();
 
     if (error) throw error;
+    if (!data) return res.status(404).json({ error: "Order not found" });
 
     return res.status(200).json({ success: true, order: data });
   } catch (error) {
@@ -649,9 +687,10 @@ exports.updateDeliveryOption = async (req, res) => {
       .update(updatePayload)
       .eq("id", id)
       .select()
-      .single();
+      .maybeSingle();
 
     if (error) throw error;
+    if (!data) return res.status(404).json({ error: "Delivery option not found" });
 
     return res.status(200).json({ success: true, deliveryOption: data });
   } catch (error) {

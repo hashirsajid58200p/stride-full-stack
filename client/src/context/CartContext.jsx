@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useCallback, useContext, useState, useEffect } from "react";
 import { useOffers } from "./OfferContext";
 
 const CartContext = createContext();
@@ -40,36 +40,32 @@ export function CartProvider({ children }) {
 
   // 2. Apply Flash Sales (CONTROLLED)
   useEffect(() => {
-    if (flashSales.length === 0) return;
-
     const t = setTimeout(() => {
-      setCartItems(prev => {
-      let changed = false;
-      const updated = prev.map(item => {
-        const sale = flashSales.find(s => s.target_product_id === item.id) || 
-                     flashSales.find(s => s.target_product_id === null);
-        
-        const targetPrice = sale 
-          ? (item.basePrice ? item.basePrice * (1 - (sale.discount_percentage / 100)) : item.price)
-          : (item.basePrice || item.price);
+      setCartItems((prev) => {
+        let changed = false;
+        const updated = prev.map((item) => {
+          const sale =
+            flashSales.find((s) => s.target_product_id === item.id) ||
+            flashSales.find((s) => s.target_product_id === null);
 
-        if (Math.abs(item.price - targetPrice) > 0.01) {
-          changed = true;
-          return { ...item, price: targetPrice };
-        }
-        return item;
-      });
+          const targetPrice = sale
+            ? item.basePrice
+              ? item.basePrice * (1 - sale.discount_percentage / 100)
+              : item.price
+            : item.basePrice || item.price;
 
-      return changed ? updated : prev;
+          if (Math.abs(item.price - targetPrice) > 0.01) {
+            changed = true;
+            return { ...item, price: targetPrice };
+          }
+          return item;
+        });
+
+        return changed ? updated : prev;
       });
     }, 0);
     return () => clearTimeout(t);
   }, [flashSales]); // ONLY re-run when flashSales change
-
-  // Sync with LocalStorage whenever cart changes
-  useEffect(() => {
-    localStorage.setItem("strideCart", JSON.stringify(cartItems));
-  }, [cartItems]);
 
   // Listen for coupon application / reset events globally
   useEffect(() => {
@@ -111,6 +107,7 @@ export function CartProvider({ children }) {
         localStorage.removeItem("strideAppliedOffer");
         setDiscount(0);
         localStorage.setItem("strideDiscount", "0");
+        if (window.resetCouponComponent) window.resetCouponComponent();
         return;
       }
       calculatedDiscount = targetItem.price * (targetItem.quantity || 1) * (appliedOffer.discount_percentage / 100);
@@ -125,22 +122,29 @@ export function CartProvider({ children }) {
   }, [cartItems, appliedOffer, discount]);
 
   const addToCart = (product) => {
+    const sale =
+      flashSales.find((s) => s.target_product_id === product.id) ||
+      flashSales.find((s) => s.target_product_id === null);
+    const basePrice = product.basePrice || product.price;
+    const effectivePrice = sale
+      ? basePrice * (1 - sale.discount_percentage / 100)
+      : product.basePrice != null
+        ? product.price
+        : basePrice;
+
     setCartItems((prev) => {
       const existing = prev.find(
         (item) => item.id === product.id && item.size === product.size && item.color === product.color,
       );
 
-      // Determine starting price (handle flash sale if passed, or use product.price)
-      const basePrice = product.basePrice || product.price;
-
       if (existing) {
         return prev.map((item) =>
           item.id === product.id && item.size === product.size && item.color === product.color
-            ? { ...item, quantity: item.quantity + 1 }
+            ? { ...item, price: effectivePrice, basePrice, quantity: item.quantity + 1 }
             : item,
         );
       }
-      return [...prev, { ...product, basePrice, quantity: 1 }];
+      return [...prev, { ...product, price: effectivePrice, basePrice, quantity: 1 }];
     });
     if (window.showToast) window.showToast(`${product.name} added to cart!`);
   };
@@ -161,13 +165,14 @@ export function CartProvider({ children }) {
     setCartItems((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const clearCart = () => {
+  const clearCart = useCallback(() => {
     setCartItems([]);
     setAppliedOffer(null);
     setDiscount(0);
+    localStorage.removeItem("strideCart");
     localStorage.removeItem("strideDiscount");
     localStorage.removeItem("strideAppliedOffer");
-  };
+  }, []);
 
   return (
     <CartContext.Provider
@@ -181,6 +186,7 @@ export function CartProvider({ children }) {
         setIsCartOpen,
         discount,
         setDiscount,
+        appliedOffer,
         clearCart,
       }}
     >

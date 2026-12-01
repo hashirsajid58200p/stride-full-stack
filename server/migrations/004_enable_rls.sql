@@ -53,10 +53,10 @@ CREATE POLICY "Public read delivery_options"
   TO anon, authenticated
   USING (true);
 
-CREATE POLICY "Public read offers"
+CREATE POLICY "Public read active flash sales"
   ON public.offers FOR SELECT
   TO anon, authenticated
-  USING (true);
+  USING (type = 'flash_sale' AND status = 'Active');
 
 CREATE POLICY "Public read reviews"
   ON public.reviews FOR SELECT

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { whenFirebaseReady } from "../../../utils/firebaseLoader";
 import { Link } from "react-router-dom";
 import { getApiUrl } from "../../../utils/apiConfig";
 import { getAdminTestConfig } from "../../../utils/testConfig";
@@ -139,10 +140,25 @@ export default function Reviews({ productId, onRatingUpdate }) {
     const handleAuth = () => {
       setUserRole(localStorage.getItem("userRole"));
     };
+
+    let authUnsub = null;
+    const cancelReady = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
+      if (!auth) return;
+      authUnsub = onAuthStateChanged(auth, (user) => {
+        setUserRole(user ? localStorage.getItem("userRole") || "client" : null);
+      });
+    });
+
     window.addEventListener("firebaseInitialized", handleAuth);
+    window.addEventListener("stride_profile_updated", handleAuth);
+    window.addEventListener("storage", handleAuth);
     return () => {
       clearTimeout(t);
+      cancelReady();
+      if (authUnsub) authUnsub();
       window.removeEventListener("firebaseInitialized", handleAuth);
+      window.removeEventListener("stride_profile_updated", handleAuth);
+      window.removeEventListener("storage", handleAuth);
     };
   }, [fetchAndRenderReviews]);
   useEffect(() => {

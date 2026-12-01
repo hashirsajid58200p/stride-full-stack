@@ -6,6 +6,8 @@ import { useOffers } from "../../../context/OfferContext";
 import { createProductSlug } from "../../../utils/slugify";
 import { getAdminTestConfig } from "../../../utils/testConfig";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
+import { WishlistEngine } from "../../../utils/wishlistEngine";
+import { loadFirebase, whenFirebaseReady } from "../../../utils/firebaseLoader";
 
 export default function ProductCards({ product, index }) {
   useCurrency();
@@ -49,49 +51,24 @@ export default function ProductCards({ product, index }) {
   // LOGIC 3: Wishlist Sync & Firebase Listeners
   // ==========================================
   const checkWishlistStatus = useCallback(() => {
-    let wished;
-    if (window.WishlistEngine) {
-      wished = window.WishlistEngine.isSpecificWished(product.id, "Default");
-    } else {
-      const key =
-        window.auth && window.auth.currentUser
-          ? `strideWishlist_${window.auth.currentUser.uid}`
-          : "strideWishlist_guest";
-      const list = JSON.parse(localStorage.getItem(key)) || [];
-      wished = list.some(
-        (item) =>
-          String(item.id).toLowerCase() ===
-          String(`${product.id}|Default`).toLowerCase(),
-      );
-    }
-    setIsWished(wished);
+    setIsWished(WishlistEngine.isSpecificWished(product.id, "Default"));
   }, [product.id]);
 
   useEffect(() => {
     const t = setTimeout(checkWishlistStatus, 0);
-
-    // Listener 1: Global Wishlist updates
     window.addEventListener("wishlistUpdated", checkWishlistStatus);
 
-    // Listener 3: CRITICAL FIX - Auth status changes
-    const authListener = () => {
-      if (window.auth && typeof window.onAuthStateChanged === "function") {
-        window.onAuthStateChanged(window.auth, () => {
-          checkWishlistStatus();
-        });
-      }
-    };
-
-    if (window.auth) {
-      authListener();
-    } else {
-      window.addEventListener("firebaseInitialized", authListener);
-    }
+    let authUnsub = null;
+    const cancelReady = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
+      if (!auth) return;
+      authUnsub = onAuthStateChanged(auth, () => checkWishlistStatus());
+    });
 
     return () => {
       clearTimeout(t);
+      cancelReady();
+      if (authUnsub) authUnsub();
       window.removeEventListener("wishlistUpdated", checkWishlistStatus);
-      window.removeEventListener("firebaseInitialized", authListener);
     };
   }, [checkWishlistStatus]);
 
@@ -112,7 +89,13 @@ export default function ProductCards({ product, index }) {
       }
     }
 
-    if (!window.auth?.currentUser) {
+    let currentUser = window.auth?.currentUser;
+    if (!currentUser) {
+      const fb = await loadFirebase().catch(() => null);
+      currentUser = fb?.auth?.currentUser;
+    }
+
+    if (!currentUser) {
       if (window.showToast) {
         window.showToast("Please sign in to save items to your wishlist", "info");
       }
@@ -121,46 +104,7 @@ export default function ProductCards({ product, index }) {
       return;
     }
 
-    // Wait for engine to load if missing, replicating your vanilla fetch fallback
-    if (!window.WishlistEngine) {
-      if (window.showToast) {
-        window.showToast("Initializing Wishlist Engine...", "info");
-      }
-      // Note: In full React, the engine will be a Context. For now, we fallback safely.
-    }
-
-    let isNowWished;
-    if (window.WishlistEngine) {
-      isNowWished = window.WishlistEngine.toggleFromCard(product);
-    } else {
-      // Manual fallback toggle if engine missing
-      const key =
-        window.auth && window.auth.currentUser
-          ? `strideWishlist_${window.auth.currentUser.uid}`
-          : "strideWishlist_guest";
-      let list = JSON.parse(localStorage.getItem(key)) || [];
-
-      const targetId = `${product.id}|Default`.toLowerCase();
-      const existingIdx = list.findIndex(
-        (item) => String(item.id).toLowerCase() === targetId,
-      );
-
-      if (existingIdx >= 0) {
-        list.splice(existingIdx, 1);
-        isNowWished = false;
-      } else {
-        list.push({
-          id: targetId,
-          productId: product.id,
-          size: "Default",
-          ...product,
-        });
-        isNowWished = true;
-      }
-      localStorage.setItem(key, JSON.stringify(list));
-      window.dispatchEvent(new Event("wishlistUpdated"));
-    }
-
+    const isNowWished = WishlistEngine.toggleFromCard(product);
     setIsWished(isNowWished);
   };
 

@@ -2,11 +2,17 @@
 const { createClient } = require("@supabase/supabase-js");
 
 const supabaseUrl = process.env.SUPABASE_URL;
-// Prefer service role key for authoritative backend operations (order creation, stock updates)
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
+const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+const supabaseKey = isProduction
+  ? process.env.SUPABASE_SERVICE_ROLE_KEY
+  : process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
 
 if (!supabaseUrl || !supabaseKey) {
-  console.warn("[SupabaseAdmin] SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY / SUPABASE_ANON_KEY is missing in environment variables.");
+  const msg = isProduction
+    ? "[SupabaseAdmin] CRITICAL: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is missing in production."
+    : "[SupabaseAdmin] SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is missing in environment variables.";
+  console.error(msg);
+  if (isProduction) throw new Error(msg);
 }
 
 const supabaseAdmin = createClient(supabaseUrl || "", supabaseKey || "", {

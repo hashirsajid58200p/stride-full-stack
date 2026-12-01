@@ -132,62 +132,6 @@
   display: none !important;
 }
 
-/* Currency Selector */
-.currency-container {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.currency-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-primary);
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: var(--color-nav-fg);
-  padding: 0 0.5rem;
-  transition: all 0.3s ease;
-}
-
-.currency-label {
-  border: 1.5px solid var(--color-nav-fg);
-  padding: 2px 6px;
-  border-radius: 4px;
-  letter-spacing: 0.5px;
-}
-
-.currency-btn:hover .currency-label {
-  background-color: var(--color-accent);
-  color: #fff;
-  border-color: var(--color-accent);
-}
-
-.currency-dropdown {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  margin-top: 1rem;
-  background-color: var(--color-nav-bg);
-  min-width: 120px;
-  border-radius: 12px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
-  padding: 0.5rem;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(10px);
-  transition: all 0.3s cubic-bezier(0.165, 0.84, 0.44, 1);
-  z-index: 1001;
-  border: 1px solid var(--color-border);
-}
-
-.currency-dropdown.show {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-}
-
 .dropdown-item {
   width: 100%;
   padding: 0.75rem 1rem;

@@ -66,6 +66,71 @@ async function insertOrderIdempotent(orderPayload) {
   return attempt;
 }
 
+async function decrementOfferUsage(offerId) {
+  if (!offerId) return;
+  try {
+    const { data: offer, error } = await supabaseAdmin
+      .from("offers")
+      .select("id, usage_limit")
+      .eq("id", offerId)
+      .maybeSingle();
+
+    if (error || !offer || offer.usage_limit === null || offer.usage_limit === undefined) return;
+    const currentLimit = Number(offer.usage_limit);
+    if (!Number.isFinite(currentLimit)) return;
+
+    await supabaseAdmin
+      .from("offers")
+      .update({ usage_limit: Math.max(0, currentLimit - 1) })
+      .eq("id", offer.id)
+      .gte("usage_limit", 1);
+  } catch (err) {
+    console.warn(`[Offers] Usage limit decrement warning for offer ${offerId}:`, err.message);
+  }
+}
+
+function reconstructCartItemsFromStripe(lineItems = [], stockItemsMetaRaw = "") {
+  let stockMeta = [];
+  if (stockItemsMetaRaw) {
+    try {
+      const parsed = JSON.parse(stockItemsMetaRaw);
+      if (Array.isArray(parsed)) stockMeta = parsed;
+    } catch {
+      /* ignore malformed metadata */
+    }
+  }
+
+  return lineItems.map((li, idx) => {
+    const prodMeta = typeof li.price?.product === "object" ? li.price.product?.metadata : null;
+    const metaEntry = stockMeta[idx] || null;
+    const prodDesc = typeof li.price?.product === "object" ? li.price.product?.description : "";
+    const textForParse = prodDesc || li.description || "";
+
+    let size = prodMeta?.size || metaEntry?.size || "Standard";
+    let color = prodMeta?.color || "Default";
+    let brand = "Stride";
+
+    if (textForParse) {
+      const sizeMatch = textForParse.match(/Size:\s*([^|]+)/i);
+      const colorMatch = textForParse.match(/Color:\s*([^|]+)/i);
+      const brandMatch = textForParse.match(/Brand:\s*([^|]+)/i);
+      if (size === "Standard" && sizeMatch) size = sizeMatch[1].trim();
+      if (color === "Default" && colorMatch) color = colorMatch[1].trim();
+      if (brandMatch) brand = brandMatch[1].trim();
+    }
+
+    return {
+      id: prodMeta?.productId || metaEntry?.id || undefined,
+      name: li.description || "Stride Footwear",
+      brand,
+      price: (li.amount_total || 0) / 100 / (li.quantity || 1),
+      quantity: li.quantity || 1,
+      size,
+      color,
+    };
+  });
+}
+
 async function decrementOrderStock(items = []) {
   for (const item of items) {
     if (item.id && item.size !== undefined && item.size !== null) {
@@ -137,9 +202,10 @@ exports.createCheckoutSession = async (req, res) => {
         .eq("status", "Active"),
     ]);
 
-    if (prodRes.error) {
-      console.error("[Checkout] Failed to fetch product prices from DB:", prodRes.error.message);
-      return res.status(500).json({ error: "Unable to verify product prices" });
+    if (prodRes.error || sizesRes.error || offersRes.error || delivRes.error) {
+      const firstErr = prodRes.error || sizesRes.error || offersRes.error || delivRes.error;
+      console.error("[Checkout] Failed to fetch checkout verification data:", firstErr.message);
+      return res.status(500).json({ error: "Unable to verify checkout inventory and pricing" });
     }
 
     const dbProductMap = new Map((prodRes.data || []).map((p) => [p.id, p]));
@@ -164,9 +230,14 @@ exports.createCheckoutSession = async (req, res) => {
       const qty = Math.max(1, parseInt(clientItem.quantity, 10) || 1);
       const requestedSize = clientItem.size !== undefined && clientItem.size !== null ? String(clientItem.size) : "Standard";
 
-      // Check stock if numeric/matching size rows exist for this product
+      // Enforce stock check whenever product has size rows (never allow missing/"Standard" size bypass)
       const productSizeRows = dbSizes.filter((s) => s.product_id === dbProduct.id);
-      if (productSizeRows.length > 0 && requestedSize !== "Standard") {
+      if (productSizeRows.length > 0) {
+        if (requestedSize === "Standard") {
+          return res.status(400).json({
+            error: `Please select a valid size for ${dbProduct.name}.`,
+          });
+        }
         const matchedSize = productSizeRows.find(
           (s) => String(s.size) === requestedSize || Number(s.size) === Number(requestedSize)
         );
@@ -220,6 +291,13 @@ exports.createCheckoutSession = async (req, res) => {
       if (!appliedOfferRecord) {
         return res.status(400).json({ error: "Invalid or expired coupon code." });
       }
+      if (
+        appliedOfferRecord.usage_limit !== null &&
+        appliedOfferRecord.usage_limit !== undefined &&
+        Number(appliedOfferRecord.usage_limit) <= 0
+      ) {
+        return res.status(400).json({ error: "This coupon code has reached its usage limit." });
+      }
       const pct = Math.min(100, Math.max(0, Number(appliedOfferRecord.discount_percentage) || 0));
       if (appliedOfferRecord.type === "coupon") {
         const highestUnit = verifiedItems.reduce((maxP, item) => Math.max(maxP, item.price), 0);
@@ -235,15 +313,22 @@ exports.createCheckoutSession = async (req, res) => {
     // 4. Server-side shipping cost resolution from delivery_options
     let shippingCost = 0;
     let shippingLabel = "Standard Shipping";
-    if (deliveryOptionId !== undefined || deliveryOptionName !== undefined) {
-      const matchedDelivery = activeDeliveries.find(
-        (d) =>
-          (deliveryOptionId !== undefined && String(d.id) === String(deliveryOptionId)) ||
-          (deliveryOptionName && d.name === deliveryOptionName)
-      );
-      if (matchedDelivery) {
+    if (activeDeliveries.length > 0) {
+      if (deliveryOptionId !== undefined || deliveryOptionName !== undefined) {
+        const matchedDelivery = activeDeliveries.find(
+          (d) =>
+            (deliveryOptionId !== undefined && String(d.id) === String(deliveryOptionId)) ||
+            (deliveryOptionName && d.name === deliveryOptionName)
+        );
+        if (!matchedDelivery) {
+          return res.status(400).json({ error: "Selected shipping option is invalid or unavailable." });
+        }
         shippingCost = Math.max(0, Number(matchedDelivery.cost) || 0);
         shippingLabel = matchedDelivery.name;
+      } else {
+        const defaultDelivery = activeDeliveries[0];
+        shippingCost = Math.max(0, Number(defaultDelivery.cost) || 0);
+        shippingLabel = defaultDelivery.name;
       }
     }
 
@@ -260,6 +345,11 @@ exports.createCheckoutSession = async (req, res) => {
           name: item.name,
           images: item.img ? [item.img] : [],
           description: `Brand: ${item.brand} | Size: ${item.size} | Color: ${item.color}`,
+          metadata: {
+            productId: String(item.id),
+            size: String(item.size),
+            color: String(item.color),
+          },
         },
         unit_amount: Math.round(item.price * 100),
       },
@@ -322,9 +412,14 @@ exports.createCheckoutSession = async (req, res) => {
         userId: verifiedUid,
         customerName: cleanCustomerName,
         customerEmail: cleanCustomerEmail,
+        couponId: appliedOfferRecord?.id ? String(appliedOfferRecord.id) : "",
         discount: (discountCents / 100).toFixed(2),
         shipping: (shippingCents / 100).toFixed(2),
         total: finalTotal.toFixed(2),
+        stockItems: (() => {
+          const compact = JSON.stringify(verifiedItems.map((i) => ({ id: i.id, size: i.size, quantity: i.quantity })));
+          return compact.length <= 500 ? compact : "";
+        })(),
       },
       success_url: `${clientUrl}/order-confirmation?session_id={CHECKOUT_SESSION_ID}&order_id=${orderId}`,
       cancel_url: `${clientUrl}/checkout`,
@@ -339,6 +434,7 @@ exports.createCheckoutSession = async (req, res) => {
       customerEmail: cleanCustomerEmail || session.customer_email || "guest@stride.com",
       shippingInfo: shippingInfo || {},
       items: verifiedItems,
+      couponId: appliedOfferRecord?.id || null,
       subtotal: subtotalCents / 100,
       discount: discountCents / 100,
       shippingCost: shippingCents / 100,
@@ -348,7 +444,6 @@ exports.createCheckoutSession = async (req, res) => {
 
     try {
       await redisService.set(`checkout:session:${session.id}`, cartData, 86400);
-      await redisService.set(`checkout:order:${orderId}`, cartData, 86400);
     } catch (redisErr) {
       console.warn("[Checkout] Failed to cache checkout session in Redis:", redisErr.message);
     }
@@ -366,10 +461,10 @@ exports.createCheckoutSession = async (req, res) => {
 exports.handleStripeWebhook = async (req, res) => {
   const sig = req.headers["stripe-signature"];
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-  const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+  const isLocalDev = process.env.NODE_ENV === "development" && !process.env.VERCEL && !process.env.AWS_EXECUTION_ENV;
 
-  if (!webhookSecret && isProduction) {
-    console.error("[Webhook Error] STRIPE_WEBHOOK_SECRET is not configured in production.");
+  if (!webhookSecret && !isLocalDev) {
+    console.error("[Webhook Error] STRIPE_WEBHOOK_SECRET is not configured in hosted environment.");
     return res.status(503).json({ error: "Webhook verification not configured" });
   }
 
@@ -433,18 +528,19 @@ exports.handleStripeWebhook = async (req, res) => {
       } catch (e) {}
 
       if (!cartData) {
-        const lineItemsList = await stripe.checkout.sessions.listLineItems(sessionId, { limit: 50 });
-        const reconstructedItems = (lineItemsList.data || []).map((li) => ({
-          name: li.description || "Stride Footwear",
-          price: (li.amount_total || 0) / 100 / (li.quantity || 1),
-          quantity: li.quantity || 1,
-          size: "Standard",
-          color: "Default",
-        }));
+        const lineItemsList = await stripe.checkout.sessions.listLineItems(sessionId, {
+          limit: 50,
+          expand: ["data.price.product"],
+        });
+        const reconstructedItems = reconstructCartItemsFromStripe(
+          lineItemsList.data || [],
+          session.metadata?.stockItems
+        );
 
         cartData = {
           sessionId,
           userId: session.metadata?.userId || null,
+          couponId: session.metadata?.couponId || null,
           customerName: session.metadata?.customerName || session.customer_details?.name || "Customer",
           customerEmail: session.metadata?.customerEmail || session.customer_details?.email || session.customer_email || "guest@stride.com",
           items: reconstructedItems,
@@ -476,7 +572,7 @@ exports.handleStripeWebhook = async (req, res) => {
           const { data: concurrentOrder } = await supabaseAdmin
             .from("orders")
             .select("id")
-            .eq("id", finalOrderId)
+            .or(`id.eq.${finalOrderId},stripe_session_id.eq.${sessionId}`)
             .maybeSingle();
           if (concurrentOrder) {
             return res.status(200).json({ received: true, orderId: concurrentOrder.id });
@@ -485,7 +581,10 @@ exports.handleStripeWebhook = async (req, res) => {
         throw insertError;
       }
 
-      await decrementOrderStock(cartData.items);
+      await Promise.all([
+        decrementOrderStock(cartData.items),
+        decrementOfferUsage(cartData.couponId || session.metadata?.couponId),
+      ]);
 
       try {
         await redisService.del(`checkout:session:${sessionId}`);
@@ -520,7 +619,7 @@ exports.getSessionStatus = async (req, res) => {
     let session = null;
     try {
       session = await stripe.checkout.sessions.retrieve(cleanId, {
-        expand: ["line_items"],
+        expand: ["line_items.data.price.product"],
       });
     } catch (stripeErr) {
       console.warn("[SessionStatus] Stripe retrieve error:", stripeErr.message);
@@ -564,36 +663,16 @@ exports.getSessionStatus = async (req, res) => {
     } catch (e) {}
 
     if (!cartData || !Array.isArray(cartData.items) || cartData.items.length === 0) {
-      const rawLineItems = session.line_items?.data || [];
-      const reconstructedItems = rawLineItems.map((li) => {
-        const unitPrice = (li.amount_total || 0) / 100 / (li.quantity || 1);
-        let size = "Standard";
-        let color = "Default";
-        let brand = "Stride";
-
-        if (li.description) {
-          const sizeMatch = li.description.match(/Size:\s*([^|]+)/i);
-          const colorMatch = li.description.match(/Color:\s*([^|]+)/i);
-          const brandMatch = li.description.match(/Brand:\s*([^|]+)/i);
-          if (sizeMatch) size = sizeMatch[1].trim();
-          if (colorMatch) color = colorMatch[1].trim();
-          if (brandMatch) brand = brandMatch[1].trim();
-        }
-
-        return {
-          name: li.description || "Stride Footwear",
-          brand,
-          price: unitPrice,
-          quantity: li.quantity || 1,
-          size,
-          color,
-        };
-      });
+      const reconstructedItems = reconstructCartItemsFromStripe(
+        session.line_items?.data || [],
+        session.metadata?.stockItems
+      );
 
       const authoritativeTotal = (session.amount_total || 0) / 100;
       cartData = {
         sessionId: cleanId,
         userId: session.metadata?.userId || null,
+        couponId: session.metadata?.couponId || null,
         customerName: session.metadata?.customerName || session.customer_details?.name || "Customer",
         customerEmail:
           session.metadata?.customerEmail ||
@@ -652,7 +731,7 @@ exports.getSessionStatus = async (req, res) => {
       const { data: concurrentOrder } = await supabaseAdmin
         .from("orders")
         .select("*")
-        .eq("id", orderId)
+        .or(`id.eq.${orderId},stripe_session_id.eq.${cleanId}`)
         .maybeSingle();
       if (concurrentOrder) {
         return res.status(200).json({
@@ -663,8 +742,15 @@ exports.getSessionStatus = async (req, res) => {
       }
     }
 
-    if (!insertError && insertedOrder) {
-      await decrementOrderStock(cartData.items);
+    if (insertError) {
+      throw insertError;
+    }
+
+    if (insertedOrder) {
+      await Promise.all([
+        decrementOrderStock(cartData.items),
+        decrementOfferUsage(cartData.couponId || session.metadata?.couponId),
+      ]);
 
       try {
         await redisService.del(`checkout:session:${cleanId}`);
@@ -699,10 +785,11 @@ exports.getMyOrders = async (req, res) => {
     }
 
     if (uid && verifiedEmail) {
+      const safeEmailFilter = verifiedEmail.replace(/["\\]/g, "");
       const resWithUid = await supabaseAdmin
         .from("orders")
         .select("*")
-        .or(`user_id.eq.${uid},email.ilike.${verifiedEmail}`)
+        .or(`user_id.eq.${uid},email.ilike."${safeEmailFilter}"`)
         .order("created_at", { ascending: false });
 
       if (!resWithUid.error) {
