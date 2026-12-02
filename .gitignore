@@ -11,7 +11,10 @@ server/node_modules/
 !.env.example
 !.env.*.example
 server/.env
+client/.env
 client/.env.*
+!client/.env.example
+!server/.env.example
 
 # Firebase/Google Cloud admin keys & SSH Keys (CRITICAL)
 serviceAccountKey.json

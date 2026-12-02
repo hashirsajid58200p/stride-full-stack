@@ -11,12 +11,10 @@ import {
 import { getApiUrl } from "../../../utils/apiConfig";
 import { ALL_AVATARS, DEFAULT_AVATAR, resolveAvatarUrl, toAuthAvatarUrl, writeCachedActiveAvatar } from "../../../utils/avatars";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
-import { auth } from "../../../firebaseConfig";
+import { uploadImageFile, validateImageFile } from "../../../utils/imageUpload";
+import { loadFirebase } from "../../../utils/firebaseLoader";
 import ProfileLoader from "../../UI/ProfileLoader";
 import styles from "./ProfileSettings.module.css";
-
-const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dwagwbklz/image/upload";
-const CLOUDINARY_UPLOAD_PRESET = "ml_default";
 
 export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccount }) {
   const [passwordForm, setPasswordForm] = useState({ currentPass: "", newPass: "" });
@@ -69,7 +67,8 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
   const handleForgotPass = async (e) => {
     e.preventDefault();
     try {
-      await sendPasswordResetEmail(auth, user.email);
+      const fb = await loadFirebase();
+      await sendPasswordResetEmail(fb.auth, user.email);
       if (window.showToast) window.showToast("Password reset link sent!", "success");
     } catch {
       if (window.showToast) window.showToast("Failed to send reset email.", "error");
@@ -95,7 +94,9 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
       let path = url.substring(uploadIndex + 7);
       if (path.match(/^v\d+\//)) path = path.replace(/^v\d+\//, "");
       const publicId = path.lastIndexOf(".") !== -1 ? path.substring(0, path.lastIndexOf(".")) : path;
-      const token = auth?.currentUser ? await auth.currentUser.getIdToken() : "";
+      const fb = await loadFirebase().catch(() => null);
+      const activeUser = fb?.auth?.currentUser || user;
+      const token = activeUser ? await activeUser.getIdToken() : "";
       await fetch(getApiUrl("/api/images/delete"), {
         method: "POST",
         headers: {
@@ -110,31 +111,31 @@ export default function ProfileSettings({ user, dbUser, setDbUser, onDeleteAccou
   const handleFileUpload = async (file) => {
     if (!file) return;
     setUploadModal(false);
-    if (file.size > 2 * 1024 * 1024) {
-      if (window.showToast) window.showToast("Image size max 2mb", "error");
+    const validationError = validateImageFile(file);
+    if (validationError) {
+      if (window.showToast) window.showToast(validationError, "error");
       return;
     }
     setIsUploading(true);
     const existingUrl = dbUser.avatarUrl;
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-    formData.append("folder", `stride/avatars/${user.uid}`);
 
     try {
-      const res = await fetch(CLOUDINARY_URL, { method: "POST", body: formData });
-      const data = await res.json();
-      if (data.secure_url) {
-        await updateProfile(user, { photoURL: data.secure_url });
-        await user.getIdToken(true);
-        if (existingUrl) await deleteOldImageFromCloudinary(existingUrl);
-        setDbUser((prev) => ({ ...prev, avatarUrl: data.secure_url }));
-        const extraData = { ...dbUser, avatarUrl: data.secure_url };
-        localStorage.setItem(`stride_profile_${user.uid}`, JSON.stringify(extraData));
-        writeCachedActiveAvatar(user.uid, data.secure_url, dbUser.fullName);
-        if (window.showToast) window.showToast("Profile image updated!", "success");
-      }
-    } catch { if (window.showToast) window.showToast("Upload failed.", "error"); }
+      const idToken = await user.getIdToken();
+      const secureUrl = await uploadImageFile(file, {
+        folder: `stride/avatars/${user.uid}`,
+        idToken,
+      });
+      await updateProfile(user, { photoURL: secureUrl });
+      await user.getIdToken(true);
+      if (existingUrl) await deleteOldImageFromCloudinary(existingUrl);
+      setDbUser((prev) => ({ ...prev, avatarUrl: secureUrl }));
+      const extraData = { ...dbUser, avatarUrl: secureUrl };
+      localStorage.setItem(`stride_profile_${user.uid}`, JSON.stringify(extraData));
+      writeCachedActiveAvatar(user.uid, secureUrl, dbUser.fullName);
+      if (window.showToast) window.showToast("Profile image updated!", "success");
+    } catch (err) {
+      if (window.showToast) window.showToast(err.message || "Upload failed.", "error");
+    }
     finally { setIsUploading(false); }
   };
 

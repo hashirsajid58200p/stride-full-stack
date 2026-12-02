@@ -1,0 +1,17 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "wishlist": {
+          ".write": "auth != null && auth.uid === $uid"
+        },
+        "role": {
+          ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.val() === 'client'"
+        }
+      }
+    }
+  }
+}

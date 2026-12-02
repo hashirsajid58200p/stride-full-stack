@@ -15,6 +15,15 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Verify No Secret Files Tracked
+        run: |
+          TRACKED_SECRETS=$(git ls-files | grep -E '(^|/)(\.env(\..+)?|serviceAccountKey\.json|.*\.pem)$' | grep -vE '\.env\.example$' || true)
+          if [ -n "$TRACKED_SECRETS" ]; then
+            echo "ERROR: Sensitive files are tracked in git:"
+            echo "$TRACKED_SECRETS"
+            exit 1
+          fi
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -37,6 +46,15 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      - name: Verify No Secret Files Tracked
+        run: |
+          TRACKED_SECRETS=$(git ls-files | grep -E '(^|/)(\.env(\..+)?|serviceAccountKey\.json|.*\.pem)$' | grep -vE '\.env\.example$' || true)
+          if [ -n "$TRACKED_SECRETS" ]; then
+            echo "ERROR: Sensitive files are tracked in git:"
+            echo "$TRACKED_SECRETS"
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

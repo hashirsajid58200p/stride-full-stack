@@ -3,6 +3,9 @@ import { Link } from "react-router-dom";
 import { useCart } from "../../../context/CartContext";
 import CustomScrollbar from "../../UI/CustomScrollbar";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
+import { setBodyScrollLock } from "../../../utils/scrollLock";
+import { createProductSlug } from "../../../utils/slugify";
+import { loadSupabase } from "../../../utils/supabaseLoader";
 import styles from "./Cart.module.css";
 
 export default function Cart() {
@@ -13,7 +16,6 @@ export default function Cart() {
     updateQuantity,
     removeFromCart,
     discount,
-    addToCart,
   } = useCart();
   const [recommendations, setRecommendations] = useState([]);
   const recTrackRef = useRef(null);
@@ -28,6 +30,11 @@ export default function Cart() {
   const lastCartBrand =
     cartItems.length > 0 ? cartItems[cartItems.length - 1].brand : "";
 
+  useEffect(() => {
+    setBodyScrollLock("cart-drawer", isCartOpen);
+    return () => setBodyScrollLock("cart-drawer", false);
+  }, [isCartOpen]);
+
   // Fetch Recommendations from Supabase
   useEffect(() => {
     if (!isCartOpen) return;
@@ -39,9 +46,10 @@ export default function Cart() {
     const excludeNames = new Set(cartItemNamesKey ? cartItemNamesKey.split("|") : []);
 
     const fetchRecs = async () => {
-      if (!window.supabase) return;
+      const supabaseClient = window.supabase || (await loadSupabase().catch(() => null));
+      if (!supabaseClient) return;
 
-      const { data, error } = await window.supabase
+      const { data, error } = await supabaseClient
         .from("products")
         .select("id, brand, name, price, main_image_url")
         .eq("brand", lastCartBrand)
@@ -111,7 +119,18 @@ export default function Cart() {
                     className={styles["cart-item"]}
                   >
                     <div className={styles["cart-item-image"]}>
-                      <img src={optimizeCloudinaryUrl(item.img, 200)} alt={item.name} loading="lazy" decoding="async" />
+                      <img
+                        src={optimizeCloudinaryUrl(item.img, 200)}
+                        alt={item.name}
+                        width={72}
+                        height={72}
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = "/images/logos/stride_logo_dark.png";
+                        }}
+                      />
                     </div>
                     <div className={styles["cart-item-details"]}>
                       <p className={styles["item-brand"]}>{item.brand}</p>
@@ -130,7 +149,9 @@ export default function Cart() {
                     <div className={styles["item-actions-wrapper"]}>
                       <div className={styles["quantity-control"]}>
                         <button
+                          type="button"
                           className={styles["qty-btn"]}
+                          aria-label="Decrease quantity"
                           onClick={() => updateQuantity(index, -1)}
                         >
                           <i className="bi bi-dash"></i>
@@ -139,14 +160,18 @@ export default function Cart() {
                           {item.quantity}
                         </span>
                         <button
+                          type="button"
                           className={styles["qty-btn"]}
+                          aria-label="Increase quantity"
                           onClick={() => updateQuantity(index, 1)}
                         >
                           <i className="bi bi-plus"></i>
                         </button>
                       </div>
                       <button
+                        type="button"
                         className={styles["action-btn"]}
+                        aria-label={`Remove ${item.name}`}
                         onClick={() => removeFromCart(index)}
                       >
                         <i className="bi bi-trash"></i>
@@ -162,7 +187,9 @@ export default function Cart() {
                     </div>
                     <div className={styles["rec-carousel-wrapper"]}>
                       <button
+                        type="button"
                         className={`${styles["slider-arrow"]} ${styles["left-arrow"]}`}
+                        aria-label="Previous recommendations"
                         onClick={() => scrollRecs("prev")}
                       >
                         <i className="bi bi-chevron-left"></i>
@@ -173,7 +200,18 @@ export default function Cart() {
                             key={p.id}
                             className={styles["recommendation-item"]}
                           >
-                            <img src={optimizeCloudinaryUrl(p.main_image_url, 200)} alt={p.name} loading="lazy" decoding="async" />
+                            <img
+                              src={optimizeCloudinaryUrl(p.main_image_url, 200)}
+                              alt={p.name}
+                              width={56}
+                              height={56}
+                              loading="lazy"
+                              decoding="async"
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = "/images/logos/stride_logo_dark.png";
+                              }}
+                            />
                             <div className={styles["rec-details"]}>
                               <p className={styles["rec-brand"]}>{p.brand}</p>
                               <p className={styles["rec-title"]}>{p.name}</p>
@@ -183,28 +221,22 @@ export default function Cart() {
                                   : `$${p.price}`}
                               </p>
                             </div>
-                            <button
+                            <Link
+                              to={`/products/${createProductSlug(p)}`}
                               className={styles["rec-add-btn"]}
-                              onClick={() =>
-                                addToCart({
-                                  id: p.id,
-                                  name: p.name,
-                                  brand: p.brand,
-                                  price: p.price,
-                                  img: p.main_image_url,
-                                  size: "Standard",
-                                  color: "Default",
-                                })
-                              }
-                              title="Add to Cart"
+                              onClick={() => setIsCartOpen(false)}
+                              aria-label={`Select options for ${p.name}`}
+                              title="Select Size & Color"
                             >
-                              <i className="bi bi-plus-lg"></i>
-                            </button>
+                              <i className="bi bi-arrow-right"></i>
+                            </Link>
                           </div>
                         ))}
                       </div>
                       <button
+                        type="button"
                         className={`${styles["slider-arrow"]} ${styles["right-arrow"]}`}
+                        aria-label="Next recommendations"
                         onClick={() => scrollRecs("next")}
                       >
                         <i className="bi bi-chevron-right"></i>

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ChatBot } from "aptus-ai-chatbot-widget";
+import { getApiUrl } from "../../../utils/apiConfig";
 
-const DEFAULT_APTUS_API_URL = "https://aptus-ai.vercel.app/api/v1";
 const VISITOR_ID_KEY = "aptus_visitor_id";
 const VISITOR_PROFILE_KEY = "aptus_visitor_profile";
 
 export default function Support({ visible = true }) {
-  const token = (import.meta.env.VITE_APTUS_TOKEN || "").trim();
-  const apiUrl = (import.meta.env.VITE_APTUS_API_URL || DEFAULT_APTUS_API_URL).trim();
+  const [proxyApiUrl, setProxyApiUrl] = useState(null);
+  const [ChatBotComponent, setChatBotComponent] = useState(null);
+  const [ready, setReady] = useState(false);
   const wrapperRef = useRef(null);
   const visibleRef = useRef(visible);
 
@@ -15,49 +15,55 @@ export default function Support({ visible = true }) {
     visibleRef.current = visible;
   }, [visible]);
 
-  const [ready, setReady] = useState(() => {
-    try {
-      return !localStorage.getItem(VISITOR_ID_KEY);
-    } catch {
-      return true;
-    }
-  });
-
   useEffect(() => {
-    if (!token || ready) return;
-
     let cancelled = false;
 
-    const verifyActiveSession = async () => {
+    const bootstrapSession = async () => {
       try {
-        const visitorId = localStorage.getItem(VISITOR_ID_KEY);
-        if (!visitorId) return;
-
-        let username = "Website Visitor";
-        let email = "visitor@web.local";
-        try {
-          const saved = JSON.parse(localStorage.getItem(VISITOR_PROFILE_KEY) || "null");
-          if (saved?.name?.trim()) username = saved.name.trim();
-          if (saved?.email?.trim()) email = saved.email.trim();
-        } catch {
-          // Ignore malformed profile cache
-        }
-
-        const res = await fetch(`${apiUrl}/session/create`, {
+        const sessionRes = await fetch(getApiUrl("/api/support/session"), {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-chatbot-token": token },
-          body: JSON.stringify({ email, username, phone: "", token, visitorId }),
+          headers: { "Content-Type": "application/json" },
         });
+        if (!sessionRes.ok) return;
 
-        if (res.ok) {
-          const data = await res.json();
-          const status = data?.session?.status;
-          if (status && status !== "active") {
-            localStorage.removeItem(VISITOR_ID_KEY);
+        const sessionData = await sessionRes.json();
+        if (!sessionData?.enabled || !sessionData?.proxyPath) return;
+
+        const resolvedApiUrl = getApiUrl(sessionData.proxyPath);
+        const widgetMod = await import("aptus-ai-chatbot-widget");
+        if (cancelled) return;
+
+        setProxyApiUrl(resolvedApiUrl);
+        setChatBotComponent(() => widgetMod.ChatBot);
+
+        const visitorId = localStorage.getItem(VISITOR_ID_KEY);
+        if (visitorId) {
+          let username = "Website Visitor";
+          let email = "visitor@web.local";
+          try {
+            const saved = JSON.parse(localStorage.getItem(VISITOR_PROFILE_KEY) || "null");
+            if (saved?.name?.trim()) username = saved.name.trim();
+            if (saved?.email?.trim()) email = saved.email.trim();
+          } catch {
+            // Ignore malformed profile cache
+          }
+
+          const res = await fetch(`${resolvedApiUrl}/session/create`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, username, phone: "", token: "proxy", visitorId }),
+          });
+
+          if (res.ok) {
+            const data = await res.json();
+            const status = data?.session?.status;
+            if (status && status !== "active") {
+              localStorage.removeItem(VISITOR_ID_KEY);
+            }
           }
         }
       } catch {
-        // Proceed cleanly so widget always mounts even if pre-check fails
+        // Ignore initialization errors so page remains responsive
       } finally {
         if (!cancelled) {
           setReady(true);
@@ -65,11 +71,11 @@ export default function Support({ visible = true }) {
       }
     };
 
-    verifyActiveSession();
+    bootstrapSession();
     return () => {
       cancelled = true;
     };
-  }, [token, apiUrl, ready]);
+  }, []);
 
   useEffect(() => {
     const handleOpenChatbot = () => {
@@ -93,7 +99,7 @@ export default function Support({ visible = true }) {
     }
   };
 
-  if (!token || !ready) {
+  if (!proxyApiUrl || !ChatBotComponent || !ready) {
     return null;
   }
 
@@ -104,9 +110,9 @@ export default function Support({ visible = true }) {
       style={visible ? undefined : { display: "none" }}
       aria-hidden={!visible}
     >
-      <ChatBot
-        token={token}
-        apiUrl={apiUrl}
+      <ChatBotComponent
+        token="proxy"
+        apiUrl={proxyApiUrl}
         wantToShowSuggestions={true}
       />
     </div>

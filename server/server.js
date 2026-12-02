@@ -8,8 +8,8 @@ const { Resend } = require("resend");
 dotenv.config();
 
 const supabaseAdmin = require("./config/supabaseAdmin");
-const { requireAuth } = require("./middleware/auth");
-const { globalApiLimiter, submissionLimiter } = require("./middleware/rateLimiters");
+const { requireAuth, requireAdmin } = require("./middleware/auth");
+const { globalApiLimiter, submissionLimiter, webhookLimiter } = require("./middleware/rateLimiters");
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -21,16 +21,27 @@ const productRoutes = require("./routes/productRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const offerRoutes = require("./routes/offerRoutes");
 const sitemapRoutes = require("./routes/sitemapRoutes");
+const uploadRoutes = require("./routes/uploadRoutes");
+const supportRoutes = require("./routes/supportRoutes");
 const paymentController = require("./controllers/paymentController");
 
 const app = express();
 app.set("trust proxy", process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || 1 : 1);
 
-// Basic API security headers
+const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+
+// Security headers (Helmet-equivalent hardening for Express API)
+app.disable("x-powered-by");
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-DNS-Prefetch-Control", "off");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+  res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  if (isProduction) {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
   next();
 });
 
@@ -53,16 +64,33 @@ const corsOptions = {
   credentials: true,
 };
 
-// Stripe webhook requires raw body for signature verification
+// Stripe webhook requires raw body for signature verification (rate-limited by IP)
 app.post(
   "/api/payments/webhook",
+  webhookLimiter,
   express.raw({ type: "application/json" }),
   paymentController.handleStripeWebhook
 );
 
-// Global middleware (6MB body headroom supports deferred data-URI product uploads)
+// In production, require explicit Origin (or Bearer auth / same-origin fetch metadata) on mutating routes
+app.use((req, res, next) => {
+  if (!isProduction) return next();
+  const method = req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
+  const hasOrigin = Boolean(req.headers.origin);
+  const hasBearer = Boolean(req.headers.authorization?.startsWith("Bearer "));
+  const isSameOriginFetch = req.headers["sec-fetch-site"] === "same-origin";
+  if (!hasOrigin && !hasBearer && !isSameOriginFetch) {
+    return res.status(403).json({ error: "Origin header required" });
+  }
+  next();
+});
+
+// Global middleware (scope larger JSON limits only to upload, admin, and voice-support routes)
 app.use(cors(corsOptions));
-app.use(express.json({ limit: "6mb" }));
+app.use(["/api/uploads", "/api/admin"], express.json({ limit: "6mb" }));
+app.use("/api/support", express.json({ limit: "4mb" }));
+app.use(express.json({ limit: "512kb" }));
 // Express 5 leaves req.body undefined for empty/non-JSON payloads; normalize to {} cleanly
 app.use((req, _res, next) => {
   if (req.body === undefined) req.body = {};
@@ -85,6 +113,8 @@ app.use("/api/ai", aiRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/offers", offerRoutes);
+app.use("/api/uploads", uploadRoutes);
+app.use("/api/support", supportRoutes);
 app.use("/sitemap.xml", globalApiLimiter, sitemapRoutes);
 
 // HTML escaping helper for email / contact form
@@ -162,6 +192,9 @@ app.post("/api/contact", submissionLimiter, async (req, res) => {
 
 // Process Liveness Health Check (ALB & Container Orchestration)
 app.get(["/healthz", "/api/healthz"], (req, res) => {
+  if (isProduction) {
+    return res.status(200).json({ status: "ok" });
+  }
   res.status(200).json({
     status: "ok",
     uptime: process.uptime(),
@@ -174,30 +207,31 @@ app.get("/api/health", async (req, res) => {
   try {
     const { error } = await supabaseAdmin.from("products").select("id").limit(1);
     if (error) throw error;
-    res.status(200).json({ status: "active", message: "Stride Platform Health OK" });
+    res.status(200).json({ status: "active" });
   } catch (error) {
-    res.status(500).json({ status: "error", message: "Database check failed" });
+    res.status(500).json({ status: "error" });
   }
 });
 
-// Authenticated Cloudinary Image Deletion
-app.post("/api/images/delete", requireAuth, async (req, res) => {
+// Authenticated Cloudinary Image Deletion (uses requireAdmin for non-avatar assets)
+app.post("/api/images/delete", requireAuth, async (req, res, next) => {
   const rawPublicId = req.body?.public_id;
   if (!rawPublicId || typeof rawPublicId !== "string" || rawPublicId.includes("..")) {
     return res.status(400).json({ error: "Valid public_id is required" });
   }
   const public_id = rawPublicId.trim();
 
-  const isAdmin = req.user && req.user.role === "admin";
   const isOwnAvatar =
     req.user &&
     (public_id.startsWith(`stride/avatars/${req.user.uid}/`) ||
       public_id.startsWith(`avatars/${req.user.uid}/`));
 
-  if (!isAdmin && !isOwnAvatar) {
-    return res.status(403).json({ error: "Unauthorized to delete this media asset" });
+  if (!isOwnAvatar) {
+    return requireAdmin(req, res, next);
   }
-
+  return next();
+}, async (req, res) => {
+  const public_id = String(req.body.public_id).trim();
   try {
     const result = await cloudinary.uploader.destroy(public_id, { invalidate: true });
     res.status(200).json({ message: "Deleted", result });

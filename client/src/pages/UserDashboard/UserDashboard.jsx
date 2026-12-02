@@ -4,6 +4,8 @@ import { getApiUrl } from "../../utils/apiConfig";
 import { useCart } from "../../context/CartContext";
 import { deleteUser, signOut } from "firebase/auth";
 import { whenFirebaseReady } from "../../utils/firebaseLoader";
+import { loadSupabase } from "../../utils/supabaseLoader";
+import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 import Wishlist from "../../components/ECommerce/Wishlist";
 import ProfileLoader from "../../components/UI/ProfileLoader";
 import ProfileSettings from "../../components/ECommerce/ProfileSettings/ProfileSettings";
@@ -30,6 +32,9 @@ export default function UserDashboard() {
     avatarUrl: null,
   });
   const [orders, setOrders] = useState([]);
+  const [ordersTotal, setOrdersTotal] = useState(0);
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
   const [latestDrops, setLatestDrops] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [wishlistPreview, setWishlistPreview] = useState([]);
@@ -125,21 +130,23 @@ export default function UserDashboard() {
   // DATA FETCHING
   // ==========================================
   useEffect(() => {
-    if (!user || !window.supabase) return;
+    if (!user) return;
 
     const fetchData = async () => {
       try {
+        const supabaseClient = window.supabase || (await loadSupabase().catch(() => null));
+        if (!supabaseClient) return;
         const token = await user.getIdToken();
         const [ordersRes, dropsRes, notifRes] = await Promise.all([
-          fetch(getApiUrl("/api/payments/my-orders"), {
+          fetch(getApiUrl("/api/payments/my-orders?page=1&limit=50"), {
             headers: { Authorization: `Bearer ${token}` },
           }),
-          window.supabase
+          supabaseClient
             .from("products")
             .select("id, brand, name, price, main_image_url, created_at")
             .order("created_at", { ascending: false })
             .limit(3),
-          window.supabase
+          supabaseClient
             .from("platform_notifications")
             .select("id, title, message, type, is_read, created_at, related_id")
             .order("created_at", { ascending: false })
@@ -148,6 +155,8 @@ export default function UserDashboard() {
 
         const ordersJson = await ordersRes.json();
         const ordersData = ordersRes.ok ? ordersJson.orders : [];
+        setOrdersTotal(ordersRes.ok ? Number(ordersJson.total ?? ordersData.length) : 0);
+        setOrdersPage(1);
 
         if (ordersData) {
           const processed = ordersData.map((order) => {
@@ -373,6 +382,53 @@ export default function UserDashboard() {
   ) : [];
 
 
+  const cartUnitCount = cartItems.reduce(
+    (sum, item) => sum + (item.quantity || 1),
+    0,
+  );
+
+  const loadMoreOrders = async () => {
+    if (!user || loadingMoreOrders || orders.length >= ordersTotal) return;
+    setLoadingMoreOrders(true);
+    try {
+      const nextPage = ordersPage + 1;
+      const token = await user.getIdToken();
+      const res = await fetch(getApiUrl(`/api/payments/my-orders?page=${nextPage}&limit=50`), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to load more orders");
+      const raw = Array.isArray(json.orders) ? json.orders : [];
+      const extraProcessed = raw.map((order) => {
+        if (typeof order.items === "string") {
+          try {
+            order.items = JSON.parse(order.items);
+          } catch {
+            /* keep raw items */
+          }
+        }
+        if (!order.is_manual_override) {
+          const diffHours = (new Date() - new Date(order.created_at)) / (1000 * 60 * 60);
+          if (diffHours > 72) order.status = "Delivered";
+          else if (diffHours > 24) order.status = "Shipped";
+          else if (diffHours > 1) order.status = "Processing";
+          else order.status = "Pending";
+        }
+        return order;
+      });
+      setOrders((prev) => {
+        const seen = new Set(prev.map((o) => o.id));
+        return [...prev, ...extraProcessed.filter((o) => !seen.has(o.id))];
+      });
+      setOrdersPage(nextPage);
+      if (typeof json.total === "number") setOrdersTotal(json.total);
+    } catch (err) {
+      console.error("Load more orders error:", err);
+    } finally {
+      setLoadingMoreOrders(false);
+    }
+  };
+
   const initials = (dbUser.fullName || "User")
     .split(" ")
     .map((n) => n[0])
@@ -400,8 +456,8 @@ export default function UserDashboard() {
               <img
                 src={
                   theme === "dark"
-                    ? "/images/logos/stride_logo_light.png"
-                    : "/images/logos/stride_logo_dark.png"
+                    ? "/images/logos/stride_logo_dark.png"
+                    : "/images/logos/stride_logo_light.png"
                 }
                 alt="Stride"
                 className={styles["sidebar-logo-img"]}
@@ -553,12 +609,13 @@ export default function UserDashboard() {
               </button>
               <button
                 className={styles["icon-btn"]}
+                aria-label="Shopping Cart"
                 onClick={() => setIsCartOpen(true)}
               >
                 <i className="bi bi-cart"></i>
-                {cartItems.length > 0 && (
+                {cartUnitCount > 0 && (
                   <span className={styles["cart-badge"]}>
-                    {cartItems.length}
+                    {cartUnitCount}
                   </span>
                 )}
               </button>
@@ -933,7 +990,7 @@ export default function UserDashboard() {
                     return (
                       <div key={order.id} className={styles["dash-order-card"]}>
                         <div className={styles["card-img-wrapper"]}>
-                          <img src={firstItem.img} alt={itemName} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = "/images/logos/stride_logo_dark.png"; }} />
+                          <img src={optimizeCloudinaryUrl(firstItem.img, 200)} alt={itemName} width={64} height={64} loading="lazy" decoding="async" onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = "/images/logos/stride_logo_dark.png"; }} />
                         </div>
                         <div className={styles["card-main-info"]}>
                           <h4>{itemName}</h4>
@@ -957,6 +1014,20 @@ export default function UserDashboard() {
                       </div>
                     );
                   })
+                )}
+                {orders.length < ordersTotal && (
+                  <div style={{ textAlign: "center", paddingTop: "1rem" }}>
+                    <button
+                      type="button"
+                      className={styles["btn-outline"]}
+                      onClick={loadMoreOrders}
+                      disabled={loadingMoreOrders}
+                    >
+                      {loadingMoreOrders
+                        ? "Loading..."
+                        : `Load More Orders (${orders.length}/${ordersTotal})`}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

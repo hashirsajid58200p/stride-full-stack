@@ -45,12 +45,16 @@
 .logo-link {
   display: flex;
   align-items: center;
+  height: 64px;
+  overflow: hidden;
   -webkit-tap-highlight-color: transparent;
 }
 
 .logo-img {
-  height: 145px;
+  height: 120px;
   width: auto;
+  object-fit: cover;
+  object-position: center;
   transition:
     opacity 0.2s ease,
     transform 0.3s ease;
@@ -538,23 +542,26 @@
 
 @media (max-width: 768px) {
   .logo-img {
-    height: 105px;
-    object-fit: contain;
+    height: 100px;
+    object-fit: cover;
   }
 }
 
 @media (max-width: 576px) {
   .nav-content {
-    height: 75px;
+    height: 64px;
   }
   .navbar .header-container {
     padding: 0 0.5rem !important;
   }
+  .logo-link {
+    height: 64px;
+    max-width: 150px;
+  }
   .logo-img {
-    height: auto;
-    max-width: 250px;
-    max-height: 110px;
-    object-fit: contain;
+    height: 96px;
+    width: auto;
+    object-fit: cover;
   }
   .nav-right {
     gap: 1px;
@@ -616,9 +623,10 @@
   }
 
   .expanded .expandable-icons {
-    max-width: 250px;
+    max-width: calc(100vw - 125px);
     opacity: 1;
     visibility: visible;
+    overflow: visible;
     margin-right: 4px;
   }
 

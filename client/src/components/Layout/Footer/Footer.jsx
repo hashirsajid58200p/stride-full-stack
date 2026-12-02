@@ -1,27 +1,22 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import { useUserRole } from "../../../hooks/useUserRole";
 import styles from "./Footer.module.css";
 
 export default function Footer() {
   const [currentYear] = useState(() => new Date().getFullYear());
   const [isHeartFilled, setIsHeartFilled] = useState(false);
-  const [accountRoute, setAccountRoute] = useState(() =>
-    localStorage.getItem("userRole") === "admin"
-      ? "/admin-dashboard?view=profile"
-      : "/user-dashboard?view=profile"
-  );
+  const { user, isAdmin, loading: authLoading } = useUserRole();
 
-  // Sync account route on auth/role changes & keep global toast helper initialized
+  const accountRoute =
+    !authLoading && !user
+      ? `/login?redirect=${encodeURIComponent("/user-dashboard?view=profile")}`
+      : isAdmin || localStorage.getItem("userRole") === "admin"
+        ? "/admin-dashboard?view=profile"
+        : "/user-dashboard?view=profile";
+
+  // Keep global toast helper initialized
   useEffect(() => {
-    const syncAccountRoute = () => {
-      setAccountRoute(
-        localStorage.getItem("userRole") === "admin"
-          ? "/admin-dashboard?view=profile"
-          : "/user-dashboard?view=profile",
-      );
-    };
-    window.addEventListener("stride_profile_updated", syncAccountRoute);
-    window.addEventListener("storage", syncAccountRoute);
 
     if (!window.showToast) {
       window.showToast = function (message) {
@@ -54,10 +49,7 @@ export default function Footer() {
       };
     }
 
-    return () => {
-      window.removeEventListener("stride_profile_updated", syncAccountRoute);
-      window.removeEventListener("storage", syncAccountRoute);
-    };
+    return () => {};
   }, []);
 
   const toggleHeart = () => {
@@ -200,11 +192,27 @@ export default function Footer() {
 
         <div className={styles["footer-bottom"]}>
           <p>
-            &copy; <span>{currentYear}</span> - Stride - Made with
-            <i
-              className={`bi ${isHeartFilled ? `bi-heart-fill ${styles.filled}` : "bi-heart"} ${styles["heart-icon"]}`}
+            &copy; <span>{currentYear}</span> - Stride - Made with{" "}
+            <button
+              type="button"
               onClick={toggleHeart}
-            ></i>{" "}
+              aria-label={isHeartFilled ? "Unlike Stride" : "Like Stride"}
+              aria-pressed={isHeartFilled}
+              style={{
+                background: "none",
+                border: "none",
+                padding: 0,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                color: "inherit",
+              }}
+            >
+              <i
+                className={`bi ${isHeartFilled ? `bi-heart-fill ${styles.filled}` : "bi-heart"} ${styles["heart-icon"]}`}
+                aria-hidden="true"
+              ></i>
+            </button>{" "}
             by
             <a
               href="https://github.com/hashirsajid58200p"

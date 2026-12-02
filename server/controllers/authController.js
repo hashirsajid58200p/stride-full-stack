@@ -30,8 +30,6 @@ exports.verifyToken = async (req, res) => {
           const adminList = process.env.ADMIN_EMAILS.split(",").map((e) => e.trim().toLowerCase());
           if (adminList.includes(email.toLowerCase())) {
             role = "admin";
-            await admin.auth().setCustomUserClaims(uid, { role: "admin" });
-            console.log(`[Auth Verify] Auto-minted admin custom claim for verified email: ${email}`);
           }
         }
       } catch (checkErr) {

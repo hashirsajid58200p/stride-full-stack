@@ -1,5 +1,5 @@
-import { useMemo, useState, useEffect, useRef } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useMemo, useState, useEffect, useRef } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
 import { getDetectedCountry, initCurrencyDetection } from "../../utils/currencyHelper";
 import { useCart } from "../../context/CartContext";
@@ -7,11 +7,19 @@ import Coupon from "../../components/ECommerce/Coupon";
 import SEO from "../../components/SEO/SEO";
 import styles from "./Checkout.module.css";
 import { whenFirebaseReady } from "../../utils/firebaseLoader";
-import { countriesData } from "../../utils/countriesData";
+import { loadSupabase } from "../../utils/supabaseLoader";
+import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 import { getAdminTestConfig } from "../../utils/testConfig";
 
 export default function Checkout() {
+  const navigate = useNavigate();
   const { cartItems, discount, appliedOffer } = useCart();
+
+  useEffect(() => {
+    if (cartItems.length === 0) {
+      navigate("/cart", { replace: true });
+    }
+  }, [cartItems.length, navigate]);
 
   // Step Navigation
   const [step, setStep] = useState(1);
@@ -97,6 +105,8 @@ export default function Checkout() {
 
   // Shipping & Payment State
   const [shippingOptions, setShippingOptions] = useState([]);
+  const [shippingLoading, setShippingLoading] = useState(true);
+  const [shippingError, setShippingError] = useState(null);
   const [selectedShippingId, setSelectedShippingId] = useState(null);
   const [selectedShippingCost, setSelectedShippingCost] = useState(0);
   const [selectedShippingTitle, setSelectedShippingTitle] = useState("");
@@ -141,6 +151,7 @@ export default function Checkout() {
   useEffect(() => {
     const loadCountries = async () => {
       try {
+        const { countriesData } = await import("../../utils/countriesData");
         let localCountries = structuredClone(countriesData);
 
         let userCountryName = null;
@@ -210,33 +221,50 @@ export default function Checkout() {
   // ==========================================
   // FETCH SUPABASE SHIPPING OPTIONS
   // ==========================================
-  useEffect(() => {
-    const fetchShipping = async () => {
-      if (!window.supabase) return;
-      try {
-        const { data, error } = await window.supabase
-          .from("delivery_options")
-          .select("id, name, cost, estimated_time, status")
-          .eq("status", "Active")
-          .order("cost", { ascending: true });
+  const fetchShipping = useCallback(async () => {
+    const supabaseClient = window.supabase || (await loadSupabase().catch(() => null));
+    if (!supabaseClient) return;
+    setShippingLoading(true);
+    setShippingError(null);
+    try {
+      const { data, error } = await supabaseClient
+        .from("delivery_options")
+        .select("id, name, cost, estimated_time, status")
+        .eq("status", "Active")
+        .order("cost", { ascending: true });
 
-        if (error) throw error;
-        if (data && data.length > 0) {
-          setShippingOptions(data);
-          setSelectedShippingId(data[0].id);
-          setSelectedShippingCost(parseFloat(data[0].cost));
-          setSelectedShippingTitle(data[0].name);
-        }
-      } catch (err) {
-        console.error("Failed to load shipping options:", err);
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        setShippingOptions([]);
+        setSelectedShippingId(null);
+        setShippingError("No shipping options are currently available. Please retry.");
+        return;
       }
-    };
 
-    if (window.supabase) fetchShipping();
-    else window.addEventListener("supabaseInitialized", fetchShipping);
-    return () =>
-      window.removeEventListener("supabaseInitialized", fetchShipping);
+      setShippingOptions(data);
+      setSelectedShippingId(data[0].id);
+      setSelectedShippingCost(parseFloat(data[0].cost));
+      setSelectedShippingTitle(data[0].name);
+    } catch (err) {
+      console.error("Failed to load shipping options:", err);
+      setShippingError("Unable to load shipping options. Please check your connection and retry.");
+    } finally {
+      setShippingLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    let t = null;
+    if (window.supabase) {
+      t = setTimeout(fetchShipping, 0);
+    } else {
+      window.addEventListener("supabaseInitialized", fetchShipping);
+    }
+    return () => {
+      if (t) clearTimeout(t);
+      window.removeEventListener("supabaseInitialized", fetchShipping);
+    };
+  }, [fetchShipping]);
 
   // ==========================================
   // COUPON / DISCOUNT SYNC (Handled by CartContext)
@@ -288,6 +316,13 @@ export default function Checkout() {
           "Your cart is empty! Please add items to continue.",
           "error",
         );
+      return;
+    }
+
+    if (shippingLoading || shippingError || !selectedShippingId) {
+      if (window.showToast) {
+        window.showToast("Please select a valid shipping method before continuing.", "error");
+      }
       return;
     }
     
@@ -373,6 +408,7 @@ export default function Checkout() {
         getApiUrl("/api/payments/create-checkout-session"),
         {
           method: "POST",
+          credentials: "include",
           headers: {
             "Content-Type": "application/json",
             ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
@@ -423,6 +459,10 @@ export default function Checkout() {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  if (cartItems.length === 0) {
+    return null;
+  }
 
   return (
     <main className={styles["checkout-page"]}>
@@ -511,7 +551,20 @@ export default function Checkout() {
                     >
                       <div
                         className={`${styles["custom-select-display"]} ${formData.country ? styles["has-value"] : ""}`}
+                        role="combobox"
+                        tabIndex={0}
+                        aria-expanded={isDropdownOpen}
+                        aria-haspopup="listbox"
+                        aria-label="Country"
                         onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setIsDropdownOpen((prev) => !prev);
+                          } else if (e.key === "Escape") {
+                            setIsDropdownOpen(false);
+                          }
+                        }}
                         style={{ borderColor: countryError ? "#ef4444" : "" }}
                       >
                         <span className={styles["text-placeholder"]}>
@@ -520,10 +573,11 @@ export default function Checkout() {
                         <i className="bi bi-chevron-down"></i>
                       </div>
 
-                      <div className={styles["custom-select-options"]}>
+                      <div className={styles["custom-select-options"]} role="listbox" aria-label="Countries">
                         <input
                           type="text"
                           placeholder="Search country..."
+                          aria-label="Search country"
                           className={styles["country-search-input"]}
                           value={searchCountryQuery}
                           onChange={(e) =>
@@ -539,6 +593,9 @@ export default function Checkout() {
                           .map((c, i) => (
                             <div
                               key={c.name.common}
+                              role="option"
+                              tabIndex={0}
+                              aria-selected={formData.country === c.name.common}
                               className={`${styles["custom-select-option"]} ${formData.country === c.name.common ? styles.selected : ""}`}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -549,6 +606,20 @@ export default function Checkout() {
                                 setCountryError(false);
                                 setIsDropdownOpen(false);
                                 setSearchCountryQuery("");
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setFormData({
+                                    ...formData,
+                                    country: c.name.common,
+                                  });
+                                  setCountryError(false);
+                                  setIsDropdownOpen(false);
+                                  setSearchCountryQuery("");
+                                } else if (e.key === "Escape") {
+                                  setIsDropdownOpen(false);
+                                }
                               }}
                             >
                               {i === 0 && formData.country === c.name.common ? (
@@ -693,7 +764,7 @@ export default function Checkout() {
                   onSubmit={handleStep2Submit}
                 >
                   <div className={styles["shipping-methods"]}>
-                    {shippingOptions.length === 0 ? (
+                    {shippingLoading ? (
                       <div
                         style={{
                           textAlign: "center",
@@ -702,6 +773,23 @@ export default function Checkout() {
                         }}
                       >
                         Loading shipping options...
+                      </div>
+                    ) : shippingError ? (
+                      <div
+                        style={{
+                          textAlign: "center",
+                          color: "#ef4444",
+                          padding: "1rem",
+                        }}
+                      >
+                        <p style={{ marginBottom: "0.75rem" }}>{shippingError}</p>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles["btn-outline"]}`}
+                          onClick={fetchShipping}
+                        >
+                          Retry Loading Shipping
+                        </button>
                       </div>
                     ) : (
                       shippingOptions.map((opt) => (
@@ -755,6 +843,7 @@ export default function Checkout() {
                     </button>
                     <button
                       type="submit"
+                      disabled={shippingLoading || Boolean(shippingError) || !selectedShippingId}
                       className={`${styles.btn} ${styles["btn-primary"]} ${styles["btn-large"]}`}
                     >
                       Continue to Payment
@@ -869,7 +958,18 @@ export default function Checkout() {
                       className={styles["order-item"]}
                     >
                       <div className={styles["item-img-wrapper"]}>
-                        <img src={item.img} alt={item.name} />
+                        <img
+                          src={optimizeCloudinaryUrl(item.img, 200)}
+                          alt={item.name}
+                          width={64}
+                          height={64}
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = "/images/logos/stride_logo_dark.png";
+                          }}
+                        />
                         <span className={styles["item-badge"]}>
                           {item.quantity}
                         </span>

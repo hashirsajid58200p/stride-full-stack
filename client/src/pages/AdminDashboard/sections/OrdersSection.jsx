@@ -5,6 +5,10 @@ import { exportOrdersToCSV, printOrderInvoice } from '../../../utils/orderExport
 const OrdersSection = ({
   styles,
   orders,
+  ordersTotal = orders.length,
+  hasMoreOrders = false,
+  onLoadMoreOrders,
+  loadingMoreOrders = false,
   tableSearchQuery,
   setTableSearchQuery,
   currentPage,
@@ -74,6 +78,17 @@ const OrdersSection = ({
         </div>
 
         <div style={{ display: "flex", gap: "0.6rem", alignItems: "center" }}>
+          {hasMoreOrders && onLoadMoreOrders && (
+            <button
+              type="button"
+              className={`${styles["btn"]} ${styles["btn-outline"]} ${styles["btn-sm"]}`}
+              onClick={onLoadMoreOrders}
+              disabled={loadingMoreOrders}
+              title={`Loaded ${orders.length} of ${ordersTotal} orders`}
+            >
+              {loadingMoreOrders ? "Loading..." : `Load More (${orders.length}/${ordersTotal})`}
+            </button>
+          )}
           <button
             type="button"
             className={`${styles["btn"]} ${styles["btn-primary"]} ${styles["btn-sm"]}`}

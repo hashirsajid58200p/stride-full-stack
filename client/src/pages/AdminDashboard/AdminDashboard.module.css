@@ -2177,10 +2177,11 @@ select.custom-select-arrow {
   background: transparent;
   border: none;
   font-size: 1.25rem;
-  color: var(--color-muted-fg);
+  color: var(--color-fg);
+  opacity: 0.78;
   cursor: pointer;
   z-index: 100;
-  transition: color 0.3s;
+  transition: color 0.3s, opacity 0.2s;
 }
 
 @media (hover: hover) {

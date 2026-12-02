@@ -232,3 +232,15 @@ Stride features a production-grade dual deployment and cloud architecture:
 - **Terraform Modular Infrastructure (`terraform/`)**: Full Infrastructure as Code covering Multi-AZ VPC, strict Security Groups, Application Load Balancer (ALB), Auto Scaling Groups (ASG) with CPU target tracking, and Amazon Elastic Container Registry (ECR).
 - **Dockerization**: Multi-stage, non-root Node 22 Alpine backend container with dumb-init, Vite + Nginx dual-stack frontend container, and Redis container orchestration via `docker-compose.yml`.
 - **Automated CI/CD**: GitHub Actions pipeline (`.github/workflows/ci.yml`) validating client builds, server syntax, and container compilation on every commit, alongside an on-demand zero-downtime rolling ASG refresh workflow (`deploy-production.yml`).
+
+### 🔒 Pre-Launch Security & Operations Checklist
+1. **Confirm Supabase RLS**: Verify in the Supabase Dashboard (Authentication → Policies / SQL Editor) that Row-Level Security is enabled on `products`, `product_colors`, `product_sizes`, `delivery_options`, `offers`, `reviews`, `orders`, `platform_notifications`, and `chat_messages` (`server/migrations/004_enable_rls.sql` and `005_security_and_schema_sync.sql`), and that no client code writes directly to `orders` or admin tables.
+2. **Deploy Firebase RTDB Rules**: Deploy `database.rules.json` using Firebase CLI before launch:
+   ```bash
+   firebase deploy --only database
+   ```
+3. **Cloudinary Signed Uploads Only**: Disable or delete the unsigned `ml_default` upload preset in the Cloudinary Console so uploads only succeed through authenticated server API routes (`/api/uploads/image` and `/api/admin/upload-image-url`).
+4. **Admin Bootstrap & Offboarding**: Grant admin access exclusively with `node server/scripts/set-admin-claim.js <FIREBASE_UID>`. To offboard an admin, revoke custom claims in Firebase Auth (`setCustomUserClaims(uid, { role: null })` or via Firebase Console) and remove their email from `ADMIN_EMAILS`.
+5. **Firebase Auth Hardening**: Enable Firebase App Check (reCAPTCHA Enterprise / v3) in the Firebase Console and configure a stronger password policy if required beyond Firebase's 6-character minimum.
+6. **Production Redis (`REDIS_URL`)**: Set `REDIS_URL` (e.g., Upstash `rediss://...`) in Vercel/production server env so semantic search, embeddings, currency rates, and weather lookups share cache across serverless lambdas.
+7. **Server-Side Aptus Secret**: Set `APTUS_TOKEN` and `APTUS_API_URL` in server env (never expose as `VITE_APTUS_TOKEN`).

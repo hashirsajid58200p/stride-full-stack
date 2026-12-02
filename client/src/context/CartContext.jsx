@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, useEffect } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useOffers } from "./OfferContext";
 
 const CartContext = createContext();
@@ -33,9 +33,21 @@ export function CartProvider({ children }) {
     return () => window.removeEventListener("refreshFlashSales", handleRefresh);
   }, [refreshFlashSales]);
 
-  // 1. Sync cart to LocalStorage (DEDICATED)
+  const lastSavedCartRef = useRef(localStorage.getItem("strideCart") || "[]");
+  const saveTimerRef = useRef(null);
+
+  // 1. Sync cart to LocalStorage (debounced 300ms, skip unchanged payloads)
   useEffect(() => {
-    localStorage.setItem("strideCart", JSON.stringify(cartItems));
+    const serialized = JSON.stringify(cartItems);
+    if (serialized === lastSavedCartRef.current) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      localStorage.setItem("strideCart", serialized);
+      lastSavedCartRef.current = serialized;
+    }, 300);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
   }, [cartItems]);
 
   // 2. Apply Flash Sales (CONTROLLED)
@@ -121,51 +133,97 @@ export function CartProvider({ children }) {
     return () => clearTimeout(t);
   }, [cartItems, appliedOffer, discount]);
 
-  const addToCart = (product) => {
-    const sale =
-      flashSales.find((s) => s.target_product_id === product.id) ||
-      flashSales.find((s) => s.target_product_id === null);
-    const basePrice = product.basePrice || product.price;
-    const effectivePrice = sale
-      ? basePrice * (1 - sale.discount_percentage / 100)
-      : product.basePrice != null
-        ? product.price
-        : basePrice;
+  const addToCart = useCallback(
+    (product) => {
+      const sale =
+        flashSales.find((s) => s.target_product_id === product.id) ||
+        flashSales.find((s) => s.target_product_id === null);
+      const basePrice = product.basePrice || product.price;
+      const effectivePrice = sale
+        ? basePrice * (1 - sale.discount_percentage / 100)
+        : product.basePrice != null
+          ? product.price
+          : basePrice;
 
-    setCartItems((prev) => {
-      const existing = prev.find(
-        (item) => item.id === product.id && item.size === product.size && item.color === product.color,
-      );
+      const maxQty =
+        typeof product.maxQty === "number" && Number.isFinite(product.maxQty)
+          ? Math.max(0, product.maxQty)
+          : null;
 
-      if (existing) {
-        return prev.map((item) =>
-          item.id === product.id && item.size === product.size && item.color === product.color
-            ? { ...item, price: effectivePrice, basePrice, quantity: item.quantity + 1 }
-            : item,
+      let hitLimit = false;
+      setCartItems((prev) => {
+        const existing = prev.find(
+          (item) => item.id === product.id && item.size === product.size && item.color === product.color,
         );
-      }
-      return [...prev, { ...product, price: effectivePrice, basePrice, quantity: 1 }];
-    });
-    if (window.showToast) window.showToast(`${product.name} added to cart!`);
-  };
 
-  const updateQuantity = (index, delta) => {
+        if (existing) {
+          const cap = maxQty ?? existing.maxQty ?? null;
+          if (cap !== null && existing.quantity >= cap) {
+            hitLimit = true;
+            return prev;
+          }
+          return prev.map((item) =>
+            item.id === product.id && item.size === product.size && item.color === product.color
+              ? {
+                  ...item,
+                  price: effectivePrice,
+                  basePrice,
+                  maxQty: cap ?? item.maxQty,
+                  quantity: item.quantity + 1,
+                }
+              : item,
+          );
+        }
+        if (maxQty === 0) {
+          hitLimit = true;
+          return prev;
+        }
+        return [...prev, { ...product, price: effectivePrice, basePrice, quantity: 1 }];
+      });
+
+      if (hitLimit) {
+        if (window.showToast) {
+          window.showToast("Maximum available stock reached for this item.", "warning");
+        }
+        return;
+      }
+      if (window.showToast) window.showToast(`${product.name} added to cart!`);
+    },
+    [flashSales],
+  );
+
+  const updateQuantity = useCallback((index, delta) => {
+    let hitCap = null;
     setCartItems((prev) =>
       prev.map((item, i) => {
         if (i === index) {
-          const newQty = Math.max(1, item.quantity + delta);
+          const cap =
+            typeof item.maxQty === "number" && Number.isFinite(item.maxQty)
+              ? Math.max(1, item.maxQty)
+              : null;
+          if (delta > 0 && cap !== null && item.quantity >= cap) {
+            hitCap = cap;
+            return item;
+          }
+          const rawQty = item.quantity + delta;
+          const newQty = cap !== null ? Math.min(cap, Math.max(1, rawQty)) : Math.max(1, rawQty);
           return { ...item, quantity: newQty };
         }
         return item;
       }),
     );
-  };
+    if (hitCap !== null && window.showToast) {
+      window.showToast(`Only ${hitCap} available in stock.`, "warning");
+    }
+  }, []);
 
-  const removeFromCart = (index) => {
+  const removeFromCart = useCallback((index) => {
     setCartItems((prev) => prev.filter((_, i) => i !== index));
-  };
+  }, []);
 
   const clearCart = useCallback(() => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    lastSavedCartRef.current = "[]";
     setCartItems([]);
     setAppliedOffer(null);
     setDiscount(0);
@@ -174,25 +232,33 @@ export function CartProvider({ children }) {
     localStorage.removeItem("strideAppliedOffer");
   }, []);
 
-  return (
-    <CartContext.Provider
-      value={{
-        cartItems,
-        setCartItems,
-        addToCart,
-        updateQuantity,
-        removeFromCart,
-        isCartOpen,
-        setIsCartOpen,
-        discount,
-        setDiscount,
-        appliedOffer,
-        clearCart,
-      }}
-    >
-      {children}
-    </CartContext.Provider>
+  const value = useMemo(
+    () => ({
+      cartItems,
+      setCartItems,
+      addToCart,
+      updateQuantity,
+      removeFromCart,
+      isCartOpen,
+      setIsCartOpen,
+      discount,
+      setDiscount,
+      appliedOffer,
+      clearCart,
+    }),
+    [
+      cartItems,
+      addToCart,
+      updateQuantity,
+      removeFromCart,
+      isCartOpen,
+      discount,
+      appliedOffer,
+      clearCart,
+    ],
   );
+
+  return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }
 
 export const useCart = () => useContext(CartContext);

@@ -107,6 +107,16 @@ export default function Login() {
     e.preventDefault();
     clearErrors();
 
+    const trimmedEmail = formData.email.trim();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
+      setErrors((prev) => ({
+        ...prev,
+        email: "Please enter a valid email address.",
+      }));
+      return;
+    }
+
     if (formData.password.length < 6) {
       setErrors((prev) => ({
         ...prev,

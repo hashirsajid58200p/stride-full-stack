@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { whenFirebaseReady } from "../../../utils/firebaseLoader";
+import { loadSupabase } from "../../../utils/supabaseLoader";
 import { Link } from "react-router-dom";
 import { getApiUrl } from "../../../utils/apiConfig";
 import { getAdminTestConfig } from "../../../utils/testConfig";
@@ -105,9 +106,10 @@ export default function Reviews({ productId, onRatingUpdate }) {
     setFetchError(null);
 
     try {
-      if (!window.supabase) throw new Error("Database connecting...");
+      const supabaseClient = window.supabase || (await loadSupabase().catch(() => null));
+      if (!supabaseClient) throw new Error("Database connecting...");
 
-      const { data, error } = await window.supabase
+      const { data, error } = await supabaseClient
         .from("reviews")
         .select("*")
         .eq("product_id", productId)

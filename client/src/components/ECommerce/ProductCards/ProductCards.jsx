@@ -1,17 +1,19 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { memo, useState, useEffect, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import styles from "./ProductCards.module.css";
 import { useCurrency } from "../../../context/CurrencyContext";
 import { useOffers } from "../../../context/OfferContext";
+import { useUserRole } from "../../../hooks/useUserRole";
 import { createProductSlug } from "../../../utils/slugify";
 import { getAdminTestConfig } from "../../../utils/testConfig";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
 import { WishlistEngine } from "../../../utils/wishlistEngine";
-import { loadFirebase, whenFirebaseReady } from "../../../utils/firebaseLoader";
+import { loadFirebase } from "../../../utils/firebaseLoader";
 
-export default function ProductCards({ product, index }) {
+function ProductCards({ product, index }) {
   useCurrency();
   const { getDiscountedPrice, getProductFlashSale } = useOffers();
+  const { user: authUser } = useUserRole();
   const [isWished, setIsWished] = useState(false);
   const imgRef = useRef(null);
 
@@ -19,7 +21,7 @@ export default function ProductCards({ product, index }) {
   // LOGIC 1: Data Parsing (Badges, Datasets)
   // ==========================================
   const tagsArray = product.tags
-    ? product.tags.split(",").map((t) => t.trim())
+    ? product.tags.split(",").map((t) => t.trim()).filter(Boolean)
     : [];
 
   const categoryDataString = tagsArray
@@ -28,17 +30,22 @@ export default function ProductCards({ product, index }) {
   const brandDataString = product.brand
     ? product.brand.trim().toLowerCase().replace(/\s+/g, "-")
     : "";
-  const sizeDataString = product.product_sizes
-    ? product.product_sizes.map((s) => s.size).join(",")
-    : "";
+  const sizeDataString = Array.isArray(product.sizes)
+    ? product.sizes.join(",")
+    : product.product_sizes
+      ? product.product_sizes.map((s) => s.size).join(",")
+      : "";
 
   // ==========================================
-  // LOGIC 2: Rating Calculation
+  // LOGIC 2: Rating Calculation (supports pre-aggregated API fields or nested reviews)
   // ==========================================
   let reviewCount = 0;
   let avgRating = 0;
 
-  if (product.reviews && product.reviews.length > 0) {
+  if (typeof product.review_count === "number") {
+    reviewCount = product.review_count;
+    avgRating = Number(product.avg_rating) || 0;
+  } else if (product.reviews && product.reviews.length > 0) {
     reviewCount = product.reviews.length;
     const totalRating = product.reviews.reduce(
       (sum, rev) => sum + rev.rating,
@@ -48,7 +55,7 @@ export default function ProductCards({ product, index }) {
   }
 
   // ==========================================
-  // LOGIC 3: Wishlist Sync & Firebase Listeners
+  // LOGIC 3: Wishlist Sync (shared AuthRoleContext, no per-card listener)
   // ==========================================
   const checkWishlistStatus = useCallback(() => {
     setIsWished(WishlistEngine.isSpecificWished(product.id, "Default"));
@@ -58,19 +65,11 @@ export default function ProductCards({ product, index }) {
     const t = setTimeout(checkWishlistStatus, 0);
     window.addEventListener("wishlistUpdated", checkWishlistStatus);
 
-    let authUnsub = null;
-    const cancelReady = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
-      if (!auth) return;
-      authUnsub = onAuthStateChanged(auth, () => checkWishlistStatus());
-    });
-
     return () => {
       clearTimeout(t);
-      cancelReady();
-      if (authUnsub) authUnsub();
       window.removeEventListener("wishlistUpdated", checkWishlistStatus);
     };
-  }, [checkWishlistStatus]);
+  }, [checkWishlistStatus, authUser?.uid]);
 
   // ==========================================
   // LOGIC 4: Handle Wishlist Click
@@ -89,7 +88,7 @@ export default function ProductCards({ product, index }) {
       }
     }
 
-    let currentUser = window.auth?.currentUser;
+    let currentUser = authUser || window.auth?.currentUser;
     if (!currentUser) {
       const fb = await loadFirebase().catch(() => null);
       currentUser = fb?.auth?.currentUser;
@@ -134,17 +133,17 @@ export default function ProductCards({ product, index }) {
         onMouseLeave={handleMouseLeave}
       >
         <div className={styles["badge-container"]}>
-          {tagsArray.map((tag, i) => {
+          {tagsArray.map((tag) => {
             if (tag.toLowerCase() === "new arrival") {
               return (
-                <span key={i} className={styles["badge-new"]}>
+                <span key={tag} className={styles["badge-new"]}>
                   New Arrival
                 </span>
               );
             } else if (tag.toLowerCase() === "on sale") {
               return (
                 <span
-                  key={i}
+                  key={tag}
                   className={styles["badge-tag"]}
                   style={{ background: "#ef4444" }}
                 >
@@ -153,7 +152,7 @@ export default function ProductCards({ product, index }) {
               );
             } else {
               return (
-                <span key={i} className={styles["badge-tag"]}>
+                <span key={tag} className={styles["badge-tag"]}>
                   {tag}
                 </span>
               );
@@ -167,6 +166,10 @@ export default function ProductCards({ product, index }) {
           alt={product.name}
           loading="lazy"
           decoding="async"
+          onError={(e) => {
+            e.currentTarget.onerror = null;
+            e.currentTarget.src = "/images/logos/stride_logo_dark.png";
+          }}
         />
         <div className={styles["product-overlay"]}></div>
       </div>
@@ -237,3 +240,5 @@ export default function ProductCards({ product, index }) {
     </div>
   );
 }
+
+export default memo(ProductCards);

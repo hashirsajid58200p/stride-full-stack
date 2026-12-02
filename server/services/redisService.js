@@ -33,7 +33,9 @@ class RedisService {
     const isLocalhost = !redisUrl || redisUrl.includes("localhost") || redisUrl.includes("127.0.0.1");
 
     if (isProduction && isLocalhost) {
-      console.log("ℹ️ [Cache] Production mode without remote REDIS_URL. Using fast in-memory cache fallback.");
+      console.warn(
+        "⚠️ [Cache] Production/Vercel mode without remote REDIS_URL (Upstash). Falling back to per-instance in-memory cache; set REDIS_URL for cross-lambda caching."
+      );
       return;
     }
 

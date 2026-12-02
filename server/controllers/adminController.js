@@ -4,6 +4,7 @@ const supabaseAdmin = require("../config/supabaseAdmin");
 const embeddingService = require("../services/embeddingService");
 const redisService = require("../services/redisService");
 const { sendError } = require("../utils/safeError");
+const { isSafeImageInput } = require("../utils/imageSafety");
 
 // ==========================================
 // PRODUCTS MUTATIONS
@@ -65,42 +66,6 @@ function pickFields(source, allowedKeys) {
     }
   }
   return result;
-}
-
-function isSafeImageInput(url) {
-  if (!url || typeof url !== "string") return false;
-  const trimmed = url.trim();
-  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed)) {
-    return true;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (!host || !host.includes(".")) return false;
-    if (
-      host === "localhost" ||
-      host.endsWith(".localhost") ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
-      host === "::" ||
-      host === "::1" ||
-      host.startsWith("::ffff:") ||
-      /^(fc|fd|fe[89ab])/i.test(host) ||
-      /^0\./.test(host) ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^169\.254\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-      /^(0x[0-9a-f]+|\d+)$/i.test(host)
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -226,9 +191,10 @@ exports.createProduct = async (req, res) => {
       ]);
     }
 
-    // Clear semantic & sitemap caches
+    // Clear semantic, product catalog & sitemap caches
     await Promise.all([
       redisService.delPattern("search:semantic:*"),
+      redisService.del("products:catalog:list"),
       redisService.del("cache:sitemap:xml"),
     ]);
 
@@ -344,6 +310,7 @@ exports.updateProduct = async (req, res) => {
 
     await Promise.all([
       redisService.delPattern("search:semantic:*"),
+      redisService.del("products:catalog:list"),
       redisService.del("cache:sitemap:xml"),
     ]);
 
@@ -411,8 +378,11 @@ exports.deleteProduct = async (req, res) => {
       }
     }
 
-    await redisService.delPattern("search:semantic:*");
-    await redisService.del("cache:sitemap:xml");
+    await Promise.all([
+      redisService.delPattern("search:semantic:*"),
+      redisService.del("products:catalog:list"),
+      redisService.del("cache:sitemap:xml"),
+    ]);
 
     return res.status(200).json({
       success: true,
@@ -714,14 +684,28 @@ exports.deleteNotification = async (req, res) => {
 
 exports.getOrders = async (req, res) => {
   try {
-    const { data, error } = await supabaseAdmin
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const from = (page - 1) * limit;
+    const to = from + limit - 1;
+
+    const { data, count, error } = await supabaseAdmin
       .from("orders")
-      .select("*")
-      .order("created_at", { ascending: false });
+      .select("*", { count: "exact" })
+      .order("created_at", { ascending: false })
+      .range(from, to);
 
     if (error) throw error;
 
-    return res.status(200).json({ success: true, orders: data || [] });
+    const total = count ?? (data ? data.length : 0);
+    return res.status(200).json({
+      success: true,
+      orders: data || [],
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
   } catch (error) {
     return sendError(res, 500, "Failed to fetch orders", error);
   }

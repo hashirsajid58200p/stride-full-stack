@@ -1,5 +1,6 @@
 // server/controllers/aiController.js
 const supabaseAdmin = require("../config/supabaseAdmin");
+const redisService = require("../services/redisService");
 const { sendError } = require("../utils/safeError");
 
 const CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
@@ -58,19 +59,27 @@ const getSmartTrackingUpdate = async (req, res) => {
       .trim()
       .slice(0, 50) || "Local City";
     const encodedCity = encodeURIComponent(sanitizedCity);
+    const weatherCacheKey = `weather:city:${sanitizedCity.toLowerCase()}`;
     let weatherDesc = "Clear";
     let temp = "N/A";
 
     try {
-      const weatherResponse = await fetchWithTimeout(
-        `https://api.weatherapi.com/v1/current.json?key=${process.env.WEATHER_API_KEY}&q=${encodedCity}`,
-        {},
-        5000
-      );
-      if (weatherResponse.ok) {
-        const weatherData = await weatherResponse.json();
-        weatherDesc = weatherData.current?.condition?.text || "Clear";
-        temp = weatherData.current?.temp_c || "N/A";
+      const cachedWeather = await redisService.get(weatherCacheKey);
+      if (cachedWeather && typeof cachedWeather === "object") {
+        weatherDesc = cachedWeather.desc || "Clear";
+        temp = cachedWeather.temp ?? "N/A";
+      } else {
+        const weatherResponse = await fetchWithTimeout(
+          `https://api.weatherapi.com/v1/current.json?key=${process.env.WEATHER_API_KEY}&q=${encodedCity}`,
+          {},
+          5000
+        );
+        if (weatherResponse.ok) {
+          const weatherData = await weatherResponse.json();
+          weatherDesc = weatherData.current?.condition?.text || "Clear";
+          temp = weatherData.current?.temp_c ?? "N/A";
+          await redisService.set(weatherCacheKey, { desc: weatherDesc, temp }, 1800);
+        }
       }
     } catch (wErr) {
       console.warn("[Smart Tracking] Weather API fetch failed:", wErr.message);

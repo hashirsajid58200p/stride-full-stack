@@ -118,10 +118,10 @@ export default function OrderConfirmation() {
         const fb = await loadFirebase().catch(() => null);
         const activeUser = fb?.auth?.currentUser || window.auth?.currentUser;
         const idToken = activeUser ? await activeUser.getIdToken().catch(() => null) : null;
-        const response = await fetch(
-          getApiUrl(statusEndpoint),
-          idToken ? { headers: { Authorization: `Bearer ${idToken}` } } : undefined
-        );
+        const response = await fetch(getApiUrl(statusEndpoint), {
+          credentials: "include",
+          ...(idToken ? { headers: { Authorization: `Bearer ${idToken}` } } : {}),
+        });
         const data = await response.json();
 
         if (response.ok && data.paid && data.order) {

@@ -20,8 +20,9 @@ export default function Products() {
   const activeCategory = searchParams.get("category") || "all";
   const urlSearch = searchParams.get("search") || "";
 
-  // Data State
+  // Data State (Server-paginated catalog)
   const [products, setProducts] = useState([]);
+  const [serverTotalPages, setServerTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -63,20 +64,45 @@ export default function Products() {
 
   const dropdownRef = useRef(null);
 
-  // 1. Fetch Data & Setup Defaults
+  // 1. Fetch Paginated Products from Server API
   useEffect(() => {
-    const fetchProducts = async () => {
+    if (vectorResults !== null) return;
+    const controller = new AbortController();
+
+    const fetchProductsPage = async () => {
       try {
-        if (!window.supabase) throw new Error("Database not connected.");
+        setError(null);
+        const rate = parseFloat(localStorage.getItem("strideExchangeRate")) || 1;
+        const minUSD = appliedFilters.minPrice
+          ? (parseFloat(appliedFilters.minPrice) / rate).toFixed(2)
+          : "";
+        const maxUSD = appliedFilters.maxPrice
+          ? (parseFloat(appliedFilters.maxPrice) / rate).toFixed(2)
+          : "";
 
-        const { data, error } = await window.supabase
-          .from("products")
-          .select("id, brand, name, price, tags, main_image_url, created_at, product_sizes ( size ), reviews ( rating )")
-          .order("created_at", { ascending: false });
+        const params = new URLSearchParams({
+          page: String(currentPage),
+          limit: String(itemsPerPage),
+          category: activeCategory,
+          brand: activeBrand,
+          sort: appliedFilters.sort,
+        });
+        if (searchQuery.trim()) params.set("q", searchQuery.trim());
+        if (minUSD) params.set("minPrice", minUSD);
+        if (maxUSD) params.set("maxPrice", maxUSD);
+        if (appliedFilters.sizes.length > 0) {
+          params.set("sizes", appliedFilters.sizes.join(","));
+        }
 
-        if (error) throw error;
-        setProducts(data || []);
+        const res = await fetch(getApiUrl(`/api/products?${params.toString()}`), {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Failed to fetch products");
+        const json = await res.json();
+        setProducts(Array.isArray(json.products) ? json.products : []);
+        setServerTotalPages(Math.max(1, Number(json.totalPages) || 1));
       } catch (err) {
+        if (err.name === "AbortError") return;
         console.error("Error fetching products:", err);
         setError("Failed to load products.");
       } finally {
@@ -84,13 +110,24 @@ export default function Products() {
       }
     };
 
-    if (window.supabase) fetchProducts();
-    else {
-      window.addEventListener("supabaseInitialized", fetchProducts);
-      return () =>
-        window.removeEventListener("supabaseInitialized", fetchProducts);
-    }
-  }, []);
+    const t = setTimeout(() => {
+      setIsLoading(true);
+      fetchProductsPage();
+    }, 0);
+
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
+  }, [
+    currentPage,
+    itemsPerPage,
+    activeCategory,
+    activeBrand,
+    searchQuery,
+    appliedFilters,
+    vectorResults,
+  ]);
 
   // 3. Dropdown Click Outside
   useEffect(() => {
@@ -175,12 +212,12 @@ export default function Products() {
     setCurrentPage(1);
   };
 
-  // 6. The Core Filtering & Sorting Engine (Derived State)
+  // 6. Derived list (for vectorResults subset; standard catalog is already filtered & paginated server-side)
   const filteredProducts = useMemo(() => {
-    // If we have vector results from AI search, use them as base
-    let result = vectorResults ? [...vectorResults] : [...products];
+    if (!vectorResults) return products;
 
-    // Exchange Rate Normalization
+    let result = [...vectorResults];
+
     const rate = parseFloat(localStorage.getItem("strideExchangeRate")) || 1;
     const minUSD = appliedFilters.minPrice
       ? parseFloat(appliedFilters.minPrice) / rate
@@ -189,38 +226,27 @@ export default function Products() {
       ? parseFloat(appliedFilters.maxPrice) / rate
       : Infinity;
 
-    // Filters
     result = result.filter((p) => {
       const pTags = (p.tags || "")
         .split(",")
         .map((t) => t.trim().toLowerCase().replace(/\s+/g, "-"));
       const pBrand = (p.brand || "").trim().toLowerCase().replace(/\s+/g, "-");
-      const pSizes = p.product_sizes ? p.product_sizes.map((s) => s.size) : [];
-      const pName = p.name.toLowerCase();
+      const pSizes = Array.isArray(p.sizes)
+        ? p.sizes
+        : p.product_sizes
+          ? p.product_sizes.map((s) => s.size)
+          : [];
 
-      const matchesCat =
-        activeCategory === "all" || pTags.includes(activeCategory);
+      const matchesCat = activeCategory === "all" || pTags.includes(activeCategory);
       const matchesBrand = activeBrand === "all" || pBrand === activeBrand;
-      const matchesSearch =
-        vectorResults || // If vector search is active, we don't need keyword matching
-        searchQuery === "" ||
-        pName.includes(searchQuery.toLowerCase()) ||
-        pBrand.includes(searchQuery.toLowerCase());
       const matchesPrice = p.price >= minUSD && p.price <= maxUSD;
       const matchesSize =
         appliedFilters.sizes.length === 0 ||
         appliedFilters.sizes.some((s) => pSizes.includes(s));
 
-      return (
-        matchesCat &&
-        matchesBrand &&
-        matchesSearch &&
-        matchesPrice &&
-        matchesSize
-      );
+      return matchesCat && matchesBrand && matchesPrice && matchesSize;
     });
 
-    // Sorting
     result.sort((a, b) => {
       switch (appliedFilters.sort) {
         case "price-low":
@@ -232,19 +258,22 @@ export default function Products() {
         case "name-desc":
           return b.name.localeCompare(a.name);
         default:
-          return new Date(b.created_at) - new Date(a.created_at); // Default newest first
+          return 0;
       }
     });
 
     return result;
-  }, [products, activeCategory, activeBrand, searchQuery, appliedFilters, vectorResults]);
+  }, [products, activeCategory, activeBrand, appliedFilters, vectorResults]);
 
   // 7. Pagination Logic
-  const totalPages = Math.ceil(filteredProducts.length / itemsPerPage);
+  const totalPages = vectorResults
+    ? Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage))
+    : serverTotalPages;
   const paginatedProducts = useMemo(() => {
+    if (!vectorResults) return filteredProducts;
     const startIndex = (currentPage - 1) * itemsPerPage;
     return filteredProducts.slice(startIndex, startIndex + itemsPerPage);
-  }, [filteredProducts, currentPage]);
+  }, [filteredProducts, currentPage, vectorResults]);
 
   const handlePageChange = (page) => {
     setCurrentPage(page);
@@ -333,7 +362,9 @@ export default function Products() {
             className={`${styles["products-sidebar"]} ${isSidebarOpen ? styles.active : ""}`}
           >
             <button
+              type="button"
               className={styles["close-sidebar-btn"]}
+              aria-label="Close filters sidebar"
               onClick={() => setIsSidebarOpen(false)}
             >
               <i className="bi bi-x-lg"></i>
@@ -487,6 +518,7 @@ export default function Products() {
             <button
               className={styles["close-modal"]}
               type="button"
+              aria-label="Close filters modal"
               onClick={() => setIsFilterModalOpen(false)}
             >
               <i className="bi bi-x-lg"></i>

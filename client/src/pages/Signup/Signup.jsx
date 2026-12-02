@@ -96,8 +96,8 @@ export default function Signup() {
       });
 
       // 3. Write default role to RTDB
-      const userRef = ref(db, `users/${user.uid}`);
-      await set(userRef, { role: "client" });
+      const roleRef = ref(db, `users/${user.uid}/role`);
+      await set(roleRef, "client");
 
       // 4. Save Extra Details Locally
       const extraUserData = {
@@ -153,8 +153,7 @@ export default function Signup() {
       const snapshot = await get(roleRef);
 
       if (!snapshot.exists()) {
-        const userRef = ref(db, `users/${user.uid}`);
-        await set(userRef, { role: "client" });
+        await set(roleRef, "client");
 
         // For Google users, we use their Google profile picture by default
         // No extra action needed here as Firebase handles photoURL automatically

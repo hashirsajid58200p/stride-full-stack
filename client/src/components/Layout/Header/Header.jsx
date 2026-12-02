@@ -2,9 +2,12 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import styles from "./Header.module.css";
 import { useCart } from "../../../context/CartContext";
-import { loadFirebase, whenFirebaseReady } from "../../../utils/firebaseLoader";
+import { useUserRole } from "../../../hooks/useUserRole";
+import { loadFirebase } from "../../../utils/firebaseLoader";
+import { loadSupabase } from "../../../utils/supabaseLoader";
 import { applyTheme } from "../../../utils/theme";
 import { optimizeCloudinaryUrl } from "../../../utils/imageOptimizer";
+import { setBodyScrollLock } from "../../../utils/scrollLock";
 import {
   DEFAULT_AVATAR,
   resolveAvatarUrl,
@@ -28,16 +31,14 @@ export default function Header() {
   const [isSearching, setIsSearching] = useState(false);
   const [isIconsExpanded, setIsIconsExpanded] = useState(false);
 
-  // Destructure cart controls from Context
+  // Destructure cart controls & shared auth role from Context
   const { setIsCartOpen, cartItems } = useCart();
+  const { user: currentUser, role: authRole, loading: authRoleLoading } = useUserRole();
 
   const [theme, setTheme] = useState(localStorage.getItem("theme") || "light");
   const [logoOpacity, setLogoOpacity] = useState(1);
-  const [currentUser, setCurrentUser] = useState(null);
   const [userAvatar, setUserAvatar] = useState(() => readCachedActiveAvatar());
-  const [userRole, setUserRole] = useState(
-    localStorage.getItem("userRole") || null,
-  );
+  const userRole = authRoleLoading ? localStorage.getItem("userRole") || null : authRole;
 
   // Calculate total items in cart for the badge
   const cartCount = cartItems.reduce(
@@ -73,15 +74,15 @@ export default function Header() {
     }, 50);
   };
 
-  // --- AUTH & AVATAR LOGIC (UID-scoped cache & Firebase) ---
+  // --- AUTH & AVATAR LOGIC (UID-scoped cache & shared AuthRoleContext) ---
   useEffect(() => {
-    const setupHeaderAvatar = (user) => {
-      if (user) {
-        let avatarUrl = user.photoURL;
-        let displayName = user.displayName || "User";
+    const syncAvatar = () => {
+      if (currentUser) {
+        let avatarUrl = currentUser.photoURL;
+        let displayName = currentUser.displayName || "User";
         try {
           const localData = JSON.parse(
-            localStorage.getItem(`stride_profile_${user.uid}`),
+            localStorage.getItem(`stride_profile_${currentUser.uid}`),
           );
           if (localData && typeof localData.avatarUrl === "string" && localData.avatarUrl) {
             avatarUrl = localData.avatarUrl;
@@ -100,50 +101,31 @@ export default function Header() {
           .join("")
           .toUpperCase();
         setUserAvatar({ url: resolvedUrl, initials });
-        writeCachedActiveAvatar(user.uid, resolvedUrl, displayName);
-      } else {
+        writeCachedActiveAvatar(currentUser.uid, resolvedUrl, displayName);
+      } else if (!authRoleLoading) {
         clearCachedActiveAvatar();
         setUserAvatar({ url: null, initials: null });
+        localStorage.removeItem("userRole");
+        localStorage.removeItem("stride_admin_test_config");
+        window.dispatchEvent(new Event("stride_config_updated"));
       }
     };
+
+    const t = setTimeout(syncAvatar, 0);
+    if (authRole && !authRoleLoading) {
+      localStorage.setItem("userRole", authRole);
+    }
 
     const handleProfileUpdated = () => {
       setUserAvatar(readCachedActiveAvatar());
     };
     window.addEventListener("stride_profile_updated", handleProfileUpdated);
 
-    let unsubscribe = () => {};
-    let active = true;
-    const cancelFirebaseWait = whenFirebaseReady(({ auth, onAuthStateChanged }) => {
-      if (!active || !auth) return;
-      unsubscribe = onAuthStateChanged(auth, async (user) => {
-        setCurrentUser(user);
-        setupHeaderAvatar(user);
-        if (!user) {
-          setUserRole(null);
-          localStorage.removeItem("userRole");
-          localStorage.removeItem("stride_admin_test_config");
-          window.dispatchEvent(new Event("stride_config_updated"));
-        } else {
-          try {
-            const res = await user.getIdTokenResult();
-            const role = res.claims?.role === "admin" ? "admin" : "client";
-            setUserRole(role);
-            localStorage.setItem("userRole", role);
-          } catch {
-            setUserRole("client");
-          }
-        }
-      });
-    });
-
     return () => {
-      active = false;
+      clearTimeout(t);
       window.removeEventListener("stride_profile_updated", handleProfileUpdated);
-      cancelFirebaseWait();
-      unsubscribe();
     };
-  }, []);
+  }, [currentUser, authRole, authRoleLoading]);
 
   // --- CLICK OUTSIDE DROPDOWNS ---
   useEffect(() => {
@@ -171,20 +153,20 @@ export default function Header() {
 
       setIsSearching(true);
 
-      if (!window.supabase) {
-        setSearchResults([
-          { type: "error", message: "Database connecting... please wait." },
-        ]);
-        return;
-      }
-
       try {
+        const supabaseClient = window.supabase || (await loadSupabase().catch(() => null));
+        if (!supabaseClient) {
+          setSearchResults([
+            { type: "error", message: "Database connecting... please wait." },
+          ]);
+          return;
+        }
         const safeFilterQuery = query.replace(/[,()*\\"]/g, " ").trim();
         if (!safeFilterQuery) {
           setSearchResults([]);
           return;
         }
-        const { data, error } = await window.supabase
+        const { data, error } = await supabaseClient
           .from("products")
           .select("id, name, brand, price, main_image_url")
           .or(`name.ilike.%${safeFilterQuery}%,brand.ilike.%${safeFilterQuery}%`)
@@ -222,13 +204,16 @@ export default function Header() {
 
   const handleSearchModal = (isOpen) => {
     setIsSearchOpen(isOpen);
+    if (isOpen && !window.supabase) {
+      loadSupabase().catch(() => {});
+    }
     if (!isOpen) setSearchQuery("");
   };
 
   useEffect(() => {
-    document.body.style.overflow = isMobileMenuOpen || isSearchOpen ? "hidden" : "";
+    setBodyScrollLock("header-overlay", isMobileMenuOpen || isSearchOpen);
     return () => {
-      document.body.style.overflow = "";
+      setBodyScrollLock("header-overlay", false);
     };
   }, [isMobileMenuOpen, isSearchOpen]);
 
@@ -391,14 +376,14 @@ export default function Header() {
                     ></i>
                   </button>
 
-                  <a
-                    href="#"
+                  <button
+                    type="button"
                     className={`${styles["icon-btn"]} ${styles["wishlist-btn"]}`}
                     onClick={handleWishlistClick}
                     aria-label="Wishlist"
                   >
                     <i className="bi bi-heart"></i>
-                  </a>
+                  </button>
 
                   {/* Cart Button */}
                   <button
@@ -407,7 +392,9 @@ export default function Header() {
                     onClick={() => setIsCartOpen(true)}
                   >
                     <i className="bi bi-cart"></i>
-                    <span className={styles["cart-badge"]}>{cartCount}</span>
+                    {cartCount > 0 && (
+                      <span className={styles["cart-badge"]}>{cartCount}</span>
+                    )}
                   </button>
                 </div>
               </div>
@@ -547,7 +534,9 @@ export default function Header() {
               autoFocus={isSearchOpen}
             />
             <button
+              type="button"
               className={styles["close-search-btn"]}
+              aria-label="Close search"
               onClick={() => handleSearchModal(false)}
             >
               <i className="bi bi-x-lg"></i>
@@ -580,8 +569,14 @@ export default function Header() {
                       src={optimizeCloudinaryUrl(result.main_image_url, 120)}
                       alt={result.name}
                       className={styles["search-result-img"]}
+                      width={52}
+                      height={52}
                       loading="lazy"
                       decoding="async"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = "/images/logos/stride_logo_dark.png";
+                      }}
                     />
                     <div className={styles["search-result-info"]}>
                       <span className={styles["search-result-brand"]}>

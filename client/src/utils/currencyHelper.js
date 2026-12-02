@@ -10,6 +10,7 @@ let cachedCurrency = localStorage.getItem("strideCurrency") || "USD";
 let cachedRate = parseFloat(localStorage.getItem("strideExchangeRate")) || 1;
 let cachedSymbol = localStorage.getItem("strideCurrencySymbol") || "$";
 let cachedCountry = localStorage.getItem("strideDetectedCountry") || "";
+let currencyReady = Boolean(localStorage.getItem("strideCurrencyTime"));
 let cachedFormatter = null;
 let detectPromise = null;
 
@@ -45,6 +46,9 @@ if (typeof window !== "undefined") {
 
 // 1. Global Format Function (Optimized: zero localStorage reads in hot render path)
 window.formatPrice = (amount) => {
+  if (!currencyReady) {
+    return "—";
+  }
   const num = Number(amount) || 0;
   const converted = Math.round(num * cachedRate);
 
@@ -116,6 +120,7 @@ export const initCurrencyDetection = async () => {
       cachedSymbol = detectedSymbol;
       cachedCountry = detectedCountry;
       cachedFormatter = null;
+      currencyReady = true;
 
       localStorage.setItem("strideCurrency", detectedCurrency);
       localStorage.setItem("strideExchangeRate", String(nextRate));
@@ -125,8 +130,10 @@ export const initCurrencyDetection = async () => {
 
       window.dispatchEvent(new Event("currencyUpdated"));
     } catch {
-      // Keep default currency values cleanly
+      currencyReady = true;
+      window.dispatchEvent(new Event("currencyUpdated"));
     } finally {
+      currencyReady = true;
       detectPromise = null;
     }
 

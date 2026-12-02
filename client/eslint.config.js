@@ -20,7 +20,7 @@ export default defineConfig([
     rules: {
       'react-refresh/only-export-components': [
         'warn',
-        { allowExportNames: ['useCart', 'useCurrency', 'useOffers'] },
+        { allowExportNames: ['useCart', 'useCurrency', 'useOffers', 'useAuthRole'] },
       ],
     },
   },

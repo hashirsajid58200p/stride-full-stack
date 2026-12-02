@@ -1,17 +1,10 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { lazy, Suspense, useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { getApiUrl } from "../../utils/apiConfig";
 import { signOut } from "firebase/auth";
 import { whenFirebaseReady } from "../../utils/firebaseLoader";
+import { loadSupabase } from "../../utils/supabaseLoader";
 import styles from "./AdminDashboard.module.css";
-import ProfileSettings from "../../components/ECommerce/ProfileSettings/ProfileSettings";
-import OverviewSection from "./sections/OverviewSection";
-import ProductsSection from "./sections/ProductsSection";
-import InventorySection from "./sections/InventorySection";
-import OffersSection from "./sections/OffersSection";
-import OrdersSection from "./sections/OrdersSection";
-import DeliverySection from "./sections/DeliverySection";
-import TestingLabSection from "./sections/TestingLabSection";
 import CustomScrollbar from "../../components/UI/CustomScrollbar";
 import CustomCheckbox from "../../components/UI/CustomCheckbox";
 import { printOrderInvoice } from "../../utils/orderExportUtils";
@@ -19,13 +12,20 @@ import { applyTheme } from "../../utils/theme";
 import { getAdminTestConfig } from "../../utils/testConfig";
 import SEO from "../../components/SEO/SEO";
 import { DEFAULT_AVATAR, resolveAvatarUrl, clearCachedActiveAvatar } from "../../utils/avatars";
+import { uploadImageFile, validateImageFile } from "../../utils/imageUpload";
+
+const ProfileSettings = lazy(() => import("../../components/ECommerce/ProfileSettings/ProfileSettings"));
+const OverviewSection = lazy(() => import("./sections/OverviewSection"));
+const ProductsSection = lazy(() => import("./sections/ProductsSection"));
+const InventorySection = lazy(() => import("./sections/InventorySection"));
+const OffersSection = lazy(() => import("./sections/OffersSection"));
+const OrdersSection = lazy(() => import("./sections/OrdersSection"));
+const DeliverySection = lazy(() => import("./sections/DeliverySection"));
+const TestingLabSection = lazy(() => import("./sections/TestingLabSection"));
 
 
 // We rely on the globally loaded Chart.js script from index.html
 // as requested to maintain the exact architecture of the vanilla build.
-
-const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dwagwbklz/image/upload";
-const CLOUDINARY_UPLOAD_PRESET = "ml_default";
 
 // Replicates the colorShades logic used in vanilla
 const colorOptions = [
@@ -185,6 +185,9 @@ export default function AdminDashboard() {
 
   // State: Data
   const [orders, setOrders] = useState([]);
+  const [ordersTotal, setOrdersTotal] = useState(0);
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
   const [products, setProducts] = useState([]);
   const [deliveries, setDeliveries] = useState([]);
   const [offers, setOffers] = useState([]);
@@ -436,16 +439,17 @@ export default function AdminDashboard() {
   // DATA FETCHING
   // ==========================================
   const fetchData = useCallback(async () => {
-    if (!window.supabase) return;
+    const supabaseClient = window.supabase || (await loadSupabase().catch(() => null));
+    if (!supabaseClient) return;
     try {
       const authHeaders = await getAuthHeaders();
       const [ordersRes, prodRes, delRes, offRes, notifsRes] = await Promise.all([
-        fetch(getApiUrl("/api/admin/orders"), { headers: authHeaders }),
-        window.supabase
+        fetch(getApiUrl("/api/admin/orders?page=1&limit=50"), { headers: authHeaders }),
+        supabaseClient
           .from("products")
           .select("id, brand, name, description, price, tags, main_image_url, created_at, product_colors ( color_name, image_url ), product_sizes ( size, stock_quantity )")
           .order("created_at", { ascending: false }),
-        window.supabase
+        supabaseClient
           .from("delivery_options")
           .select("id, name, cost, estimated_time, status, created_at")
           .order("cost", { ascending: true }),
@@ -454,6 +458,8 @@ export default function AdminDashboard() {
       ]);
       const ordersJson = await ordersRes.json();
       const oData = ordersRes.ok ? ordersJson.orders : [];
+      setOrdersTotal(ordersRes.ok ? Number(ordersJson.total ?? oData.length) : 0);
+      setOrdersPage(1);
       const { data: pData } = prodRes;
       const { data: dData } = delRes;
       const offersJson = await offRes.json();
@@ -526,6 +532,48 @@ export default function AdminDashboard() {
     const t = setTimeout(fetchData, 0);
     return () => clearTimeout(t);
   }, [user, fetchData]);
+
+  const loadMoreOrders = useCallback(async () => {
+    if (loadingMoreOrders || orders.length >= ordersTotal) return;
+    setLoadingMoreOrders(true);
+    try {
+      const nextPage = ordersPage + 1;
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch(getApiUrl(`/api/admin/orders?page=${nextPage}&limit=50`), {
+        headers: authHeaders,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to load more orders");
+      const raw = Array.isArray(json.orders) ? json.orders : [];
+      const extraProcessed = raw.map((order) => {
+        if (typeof order.items === "string") {
+          try {
+            order.items = JSON.parse(order.items);
+          } catch {
+            /* keep raw items */
+          }
+        }
+        if (!order.is_manual_override) {
+          const diffHours = (new Date() - new Date(order.created_at)) / (1000 * 60 * 60);
+          if (diffHours > 72) order.status = "Delivered";
+          else if (diffHours > 24) order.status = "Shipped";
+          else if (diffHours > 1) order.status = "Processing";
+          else order.status = "Pending";
+        }
+        return order;
+      });
+      setOrders((prev) => {
+        const seen = new Set(prev.map((o) => o.id));
+        return [...prev, ...extraProcessed.filter((o) => !seen.has(o.id))];
+      });
+      setOrdersPage(nextPage);
+      if (typeof json.total === "number") setOrdersTotal(json.total);
+    } catch (err) {
+      console.error("Load more orders error:", err);
+    } finally {
+      setLoadingMoreOrders(false);
+    }
+  }, [loadingMoreOrders, orders.length, ordersTotal, ordersPage, getAuthHeaders]);
 
   // ==========================================
   // CHART.JS INTEGRATION
@@ -773,31 +821,16 @@ export default function AdminDashboard() {
   }, [activeView]);
 
   // ==========================================
-  // CLOUDINARY
+  // SIGNED CLOUDINARY UPLOAD (VIA SERVER API)
   // ==========================================
   const uploadImageToCloudinary = async (file, folderName, customName) => {
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-    formData.append("folder", folderName);
-    if (customName) {
-      const slug = customName
-        .toString()
-        .toLowerCase()
-        .replace(/\s+/g, "-")
-        .replace(/[^\w-]+/g, "")
-        .replace(/--+/g, "-")
-        .replace(/^-+/, "")
-        .replace(/-+$/, "");
-      formData.append("public_id", slug);
-    }
-    const response = await fetch(CLOUDINARY_URL, {
-      method: "POST",
-      body: formData,
+    const activeUser = window.auth?.currentUser;
+    const idToken = activeUser ? await activeUser.getIdToken() : "";
+    return uploadImageFile(file, {
+      folder: folderName,
+      customName,
+      idToken,
     });
-    const data = await response.json();
-    if (!data.secure_url) throw new Error("Cloudinary upload failed");
-    return data.secure_url;
   };
 
 
@@ -1073,6 +1106,12 @@ export default function AdminDashboard() {
   };
 
   const updateColorBlockFile = (index, file) => {
+    if (!file) return;
+    const err = validateImageFile(file);
+    if (err) {
+      if (window.showToast) window.showToast(err, "error");
+      return;
+    }
     const newBlocks = [...colorBlocks];
     newBlocks[index].file = file;
     setColorBlocks(newBlocks);
@@ -1720,8 +1759,8 @@ export default function AdminDashboard() {
               <img
                 src={
                   theme === "dark"
-                    ? "/images/logos/stride_logo_light.png"
-                    : "/images/logos/stride_logo_dark.png"
+                    ? "/images/logos/stride_logo_dark.png"
+                    : "/images/logos/stride_logo_light.png"
                 }
                 alt="Stride"
                 className={styles["sidebar-logo-img"]}
@@ -1828,7 +1867,7 @@ export default function AdminDashboard() {
                 onClick={toggleTheme}
               >
                 <i
-                  className={`bi ${theme === "dark" ? "bi-sun" : "bi-moon"}`}
+                  className={`bi ${theme === "dark" ? "bi-moon" : "bi-sun"}`}
                 ></i>
               </button>
 
@@ -2005,6 +2044,7 @@ export default function AdminDashboard() {
             </div>
 
             {/* DASHBOARD VIEW */}
+            <Suspense fallback={<div style={{ padding: "2rem", textAlign: "center", color: "var(--color-muted-fg)" }}>Loading section...</div>}>
             {activeView === "dashboard" && (
               <OverviewSection 
                 styles={styles}
@@ -2077,6 +2117,10 @@ export default function AdminDashboard() {
               <OrdersSection 
                 styles={styles}
                 orders={orders}
+                ordersTotal={ordersTotal}
+                hasMoreOrders={orders.length < ordersTotal}
+                onLoadMoreOrders={loadMoreOrders}
+                loadingMoreOrders={loadingMoreOrders}
                 tableSearchQuery={tableSearchQuery}
                 setTableSearchQuery={setTableSearchQuery}
                 currentPage={currentPage.orders}
@@ -2119,6 +2163,7 @@ export default function AdminDashboard() {
                 onDeleteAccount={() => setActiveModal("deleteAccount")}
               />
             )}
+            </Suspense>
           </div>
         </main>
       </div>

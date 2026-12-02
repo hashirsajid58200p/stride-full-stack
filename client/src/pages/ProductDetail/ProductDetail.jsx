@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCart } from "../../context/CartContext";
 import ProductCards from "../../components/ECommerce/ProductCards";
 import Reviews from "../../components/ECommerce/Reviews";
@@ -13,6 +13,7 @@ import { getAdminTestConfig } from "../../utils/testConfig";
 import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
 import { WishlistEngine } from "../../utils/wishlistEngine";
 import { loadFirebase, whenFirebaseReady } from "../../utils/firebaseLoader";
+import { setBodyScrollLock } from "../../utils/scrollLock";
 
 const getColorHexFallback = (colorStr) => {
   const str = colorStr.toLowerCase().replace(/\s|-/g, "");
@@ -73,6 +74,7 @@ export default function ProductDetail() {
   const { getDiscountedPrice, getProductFlashSale } = useOffers();
   const { slug } = useParams();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const { setCartItems } = useCart();
 
@@ -142,13 +144,20 @@ export default function ProductDetail() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Canonical Slug Redirection for legacy ?id= URLs
+  // Coordinate body scroll lock when Size Guide modal or Lightbox is open
+  useEffect(() => {
+    setBodyScrollLock("pdp-overlay", isModalOpen || isLightboxOpen);
+    return () => setBodyScrollLock("pdp-overlay", false);
+  }, [isModalOpen, isLightboxOpen]);
+
+  // Canonical Slug Redirection for legacy ?id= URLs (preserving hash e.g. #reviews)
   useEffect(() => {
     if (product && rawId && !slug) {
       const canonicalSlug = createProductSlug(product);
-      navigate(`/products/${canonicalSlug}`, { replace: true });
+      const hash = location.hash || window.location.hash || "";
+      navigate(`/products/${canonicalSlug}${hash}`, { replace: true });
     }
-  }, [product, rawId, slug, navigate]);
+  }, [product, rawId, slug, location.hash, navigate]);
 
   // Passive wheel zoom listener on Lightbox Overlay
   useEffect(() => {
@@ -442,20 +451,20 @@ export default function ProductDetail() {
     }
   }, [product]);
 
-  // 1.5. Scroll to Reviews if Hash is present
+  // 1.5. Scroll to hash target (e.g. #reviews) if present once product content has rendered
   useEffect(() => {
-    if (!loading && product) {
-      if (window.location.hash === "#reviews") {
-        const timer = setTimeout(() => {
-          const el = document.getElementById("reviews");
-          if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "start" });
-          }
-        }, 500); // 500ms allows standard components to lay out properly
-        return () => clearTimeout(timer);
-      }
+    const activeHash = location.hash || window.location.hash;
+    if (!loading && product && activeHash) {
+      const targetId = activeHash.replace(/^#/, "");
+      const timer = setTimeout(() => {
+        const el = document.getElementById(targetId);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 300);
+      return () => clearTimeout(timer);
     }
-  }, [loading, product]);
+  }, [loading, product, location.hash]);
 
   // 2. Wishlist Sync
   const checkWishlistStatus = useCallback(() => {
@@ -535,10 +544,23 @@ export default function ProductDetail() {
     setIsWished(isNowWished);
   };
 
+  const selectedSizeObj = product?.product_sizes?.find(
+    (s) => String(s.size) === String(activeSize),
+  );
+  const selectedSizeStock = selectedSizeObj
+    ? Math.max(0, Number(selectedSizeObj.stock_quantity) || 0)
+    : null;
+
   const processAddToCart = () => {
     if (!activeSize) {
       if (window.showToast)
         window.showToast("Please select an available size", "error");
+      return false;
+    }
+
+    if (selectedSizeStock !== null && selectedSizeStock <= 0) {
+      if (window.showToast)
+        window.showToast("Selected size is out of stock", "error");
       return false;
     }
 
@@ -558,8 +580,24 @@ export default function ProductDetail() {
         item.color === activeColor.name,
     );
 
+    const existingQty = existingIndex > -1 ? cartData[existingIndex].quantity || 0 : 0;
+    if (selectedSizeStock !== null && existingQty + quantity > selectedSizeStock) {
+      if (window.showToast) {
+        window.showToast(
+          existingQty > 0
+            ? `Only ${selectedSizeStock} left in stock (${existingQty} already in cart).`
+            : `Only ${selectedSizeStock} available in stock for size ${activeSize}.`,
+          "warning",
+        );
+      }
+      return false;
+    }
+
     if (existingIndex > -1) {
       cartData[existingIndex].quantity += quantity;
+      if (selectedSizeStock !== null) {
+        cartData[existingIndex].maxQty = selectedSizeStock;
+      }
     } else {
       cartData.push({
         id: product.id,
@@ -571,6 +609,7 @@ export default function ProductDetail() {
         size: activeSize,
         color: activeColor.name,
         quantity: quantity,
+        ...(selectedSizeStock !== null ? { maxQty: selectedSizeStock } : {}),
       });
     }
 
@@ -912,7 +951,13 @@ export default function ProductDetail() {
                             className={`${styles["size-btn"]} ${activeSize === sz ? styles.active : ""} ${!isAvailable ? styles["size-unavailable"] : ""}`}
                             disabled={!isAvailable}
                             title={!isAvailable ? "Out of Stock" : ""}
-                            onClick={() => isAvailable && setActiveSize(sz)}
+                            onClick={() => {
+                              if (!isAvailable) return;
+                              setActiveSize(sz);
+                              setQuantity((prev) =>
+                                Math.min(prev, Math.max(1, sizeObj?.stock_quantity || 1)),
+                              );
+                            }}
                           >
                             {sz}
                           </button>
@@ -935,7 +980,18 @@ export default function ProductDetail() {
                     <span className={styles["quantity-value"]}>{quantity}</span>
                     <button
                       className={styles["quantity-btn"]}
-                      onClick={() => setQuantity(quantity + 1)}
+                      onClick={() => {
+                        if (selectedSizeStock !== null && quantity >= selectedSizeStock) {
+                          if (window.showToast) {
+                            window.showToast(
+                              `Only ${selectedSizeStock} left in stock for size ${activeSize}.`,
+                              "warning",
+                            );
+                          }
+                          return;
+                        }
+                        setQuantity(quantity + 1);
+                      }}
                     >
                       +
                     </button>

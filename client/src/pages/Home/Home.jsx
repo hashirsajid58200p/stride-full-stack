@@ -6,6 +6,8 @@ import Newsletter from "../../components/UI/Newsletter";
 import SEO from "../../components/SEO/SEO";
 import { DEFAULT_AVATAR, resolveAvatarUrl } from "../../utils/avatars";
 import { optimizeCloudinaryUrl } from "../../utils/imageOptimizer";
+import { createProductSlug } from "../../utils/slugify";
+import { getApiUrl } from "../../utils/apiConfig";
 import styles from "./Home.module.css";
 
 // Brand Logo Data Arrays
@@ -104,7 +106,7 @@ export default function Home() {
   const testimonialTrackRef = useRef(null);
 
   // ==========================================
-  // FETCH FEATURED PRODUCTS FROM SUPABASE
+  // FETCH FEATURED PRODUCTS FROM PAGINATED API
   // ==========================================
   useEffect(() => {
     const fetchProducts = async () => {
@@ -112,17 +114,12 @@ export default function Home() {
       hasFetched.current = true;
 
       try {
-        if (!window.supabase) {
-          throw new Error("Database not connected.");
-        }
+        const res = await fetch(getApiUrl("/api/products/featured?limit=12"));
+        if (!res.ok) throw new Error("Failed to fetch featured products");
+        const json = await res.json();
+        const data = Array.isArray(json.products) ? json.products : [];
 
-        const { data, error } = await window.supabase
-          .from("products")
-          .select("id, brand, name, price, tags, main_image_url, created_at, product_sizes ( size ), reviews ( rating )");
-
-        if (error) throw error;
-
-        if (data && data.length > 0) {
+        if (data.length > 0) {
           try {
             let history = [];
             try {
@@ -134,7 +131,6 @@ export default function Home() {
             }
 
             if (history.length === 0) {
-              // Fallback to random if first-time user with no history
               const shuffled = [...data].sort(() => 0.5 - Math.random());
               setFeaturedProducts(shuffled.slice(0, 6));
             } else {
@@ -143,7 +139,6 @@ export default function Home() {
                   ? tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean)
                   : [];
 
-              // 1. Build User Preferences Profile based on history
               const brandCounts = {};
               const tagCounts = {};
               let totalPrice = 0;
@@ -159,41 +154,27 @@ export default function Home() {
               const avgPrice = totalPrice / history.length;
               const historyIds = new Set(history.map((p) => p.id));
 
-              // 2. Score and Rank available products
               const scoredProducts = data.map((product) => {
                 let score = 0;
-
-                // Brand match weighting (+3 points per past view)
                 if (product.brand && brandCounts[product.brand]) {
                   score += brandCounts[product.brand] * 3;
                 }
-
-                // Tag match weighting (+2 points per past view)
                 parseTags(product.tags).forEach((t) => {
                   if (tagCounts[t]) score += tagCounts[t] * 2;
                 });
-
-                // Price proximity weighting (max +4 points)
                 if (product.price && avgPrice > 0) {
                   const priceDiffRatio = Math.abs(product.price - avgPrice) / avgPrice;
                   score += Math.max(0, 4 - priceDiffRatio * 4);
                 }
-
-                // Penalty for recently viewed items to keep suggestions fresh
                 if (historyIds.has(product.id)) {
                   score -= 5;
                 }
-
-                // Exploration noise factor to make list lively on refreshes
                 score += Math.random() * 0.3;
-
                 return { product, score };
               });
 
-              // 3. Sort by score descending and set top 6 items
               scoredProducts.sort((a, b) => b.score - a.score);
-              const recommended = scoredProducts.map((sp) => sp.product).slice(0, 6);
-              setFeaturedProducts(recommended);
+              setFeaturedProducts(scoredProducts.map((sp) => sp.product).slice(0, 6));
             }
           } catch (err) {
             console.error("AI recommendation engine failed, fallback to random:", err);
@@ -209,14 +190,8 @@ export default function Home() {
       }
     };
 
-    if (window.supabase) {
-      fetchProducts();
-    } else {
-      const initHandler = () => fetchProducts();
-      window.addEventListener("supabaseInitialized", initHandler);
-      return () =>
-        window.removeEventListener("supabaseInitialized", initHandler);
-    }
+    const t = setTimeout(fetchProducts, 0);
+    return () => clearTimeout(t);
   }, []);
 
   // ==========================================
@@ -587,7 +562,7 @@ export default function Home() {
               ref={brandRow1Ref}
             >
               <div className={styles["marquee-track"]}>
-                {[...Array(4)].map((_, arrayIdx) => (
+                {[...Array(2)].map((_, arrayIdx) => (
                   <div
                     key={arrayIdx}
                     className={styles["marquee-content"]}
@@ -613,7 +588,7 @@ export default function Home() {
             {/* ROW 2 */}
             <div className={styles["marquee-row"]} ref={brandRow2Ref}>
               <div className={styles["marquee-track"]}>
-                {[...Array(4)].map((_, arrayIdx) => (
+                {[...Array(2)].map((_, arrayIdx) => (
                   <div
                     key={arrayIdx}
                     className={styles["marquee-content"]}
@@ -642,7 +617,7 @@ export default function Home() {
               ref={brandRow3Ref}
             >
               <div className={styles["marquee-track"]}>
-                {[...Array(4)].map((_, arrayIdx) => (
+                {[...Array(2)].map((_, arrayIdx) => (
                   <div
                     key={arrayIdx}
                     className={styles["marquee-content"]}
@@ -731,7 +706,11 @@ export default function Home() {
                   </div>
                   {t.products && (
                     <Link
-                      to={`/product-detail?id=${t.product_id}#reviews`}
+                      to={`/products/${createProductSlug({
+                        id: t.product_id,
+                        brand: t.products.brand,
+                        name: t.products.name,
+                      })}#reviews`}
                       className={styles["product-btn"]}
                     >
                       on {t.products.name}

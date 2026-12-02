@@ -46,11 +46,10 @@ async function requireAdmin(req, res, next) {
         return next();
       }
 
-      // Check ADMIN_EMAILS only when the Firebase account email is verified
+      // Read-only fallback check against ADMIN_EMAILS without mutating Firebase claims
       if (process.env.ADMIN_EMAILS && req.user.email && req.user.email_verified === true) {
         const adminList = process.env.ADMIN_EMAILS.split(",").map((e) => e.trim().toLowerCase());
         if (adminList.includes(req.user.email.toLowerCase())) {
-          await admin.auth().setCustomUserClaims(req.user.uid, { role: "admin" });
           req.user.role = "admin";
           return next();
         }

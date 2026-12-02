@@ -22,7 +22,7 @@ const parseProductTags = (tags) => {
 };
 
 export default function ShoppingCart() {
-  const { cartItems, setCartItems, discount, setDiscount } = useCart();
+  const { cartItems, setCartItems, updateQuantity, discount, setDiscount } = useCart();
   const [recommendations, setRecommendations] = useState([]);
   const [loadingRecs, setLoadingRecs] = useState(false);
   const cartRecKey = JSON.stringify(
@@ -43,16 +43,7 @@ export default function ShoppingCart() {
 
   // 2. Handlers
   const handleQuantityChange = (index, delta) => {
-    const target = cartItems[index];
-    if (!target) return;
-    const newQty = (target.quantity || 1) + delta;
-    if (newQty > 0) {
-      setCartItems(
-        cartItems.map((item, idx) =>
-          idx === index ? { ...item, quantity: newQty } : item,
-        ),
-      );
-    }
+    updateQuantity(index, delta);
   };
 
   const handleRemove = (index) => {
@@ -246,7 +237,18 @@ export default function ShoppingCart() {
                     className={styles["cart-page-item"]}
                   >
                     <div className={styles["col-product-wrap"]}>
-                      <img src={optimizeCloudinaryUrl(item.img, 240)} alt={item.name} loading="lazy" decoding="async" />
+                      <img
+                        src={optimizeCloudinaryUrl(item.img, 240)}
+                        alt={item.name}
+                        width={96}
+                        height={96}
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = "/images/logos/stride_logo_dark.png";
+                        }}
+                      />
                       <div className={styles["product-info"]}>
                         <p className={styles["product-brand-tag"]}>
                           {item.brand}

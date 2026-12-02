@@ -12,38 +12,67 @@ function isOfferValid(offer) {
   return new Date() <= expiry;
 }
 
-function maskEmail(email) {
-  if (!email || typeof email !== "string" || !email.includes("@")) return "";
-  const [local, domain] = email.split("@");
-  const prefix = local.slice(0, Math.min(2, local.length));
-  return `${prefix}***@${domain}`;
+const CHECKOUT_COOKIE_NAME = "stride_checkout_proof";
+
+function getCheckoutProofSecret() {
+  return (
+    process.env.CHECKOUT_SESSION_SECRET ||
+    process.env.STRIPE_WEBHOOK_SECRET ||
+    process.env.STRIPE_SECRET_KEY ||
+    ""
+  );
 }
 
-function sanitizeOrderForViewer(order, viewer) {
-  if (!order) return order;
-  const isAdmin = viewer?.role === "admin";
-  const isOwnerByUid = Boolean(order.user_id && viewer?.uid && order.user_id === viewer.uid);
-  const isOwnerByVerifiedEmail = Boolean(
-    viewer?.email_verified === true &&
-      viewer?.email &&
-      order.email &&
-      viewer.email.toLowerCase() === order.email.toLowerCase()
-  );
+function signCheckoutSessionId(sessionId) {
+  const secret = getCheckoutProofSecret();
+  if (!secret || !sessionId) return "";
+  const sig = crypto.createHmac("sha256", secret).update(String(sessionId)).digest("hex");
+  return `${sessionId}.${sig}`;
+}
 
-  if (isAdmin || isOwnerByUid || isOwnerByVerifiedEmail) {
-    return order;
+function verifyCheckoutProofCookie(req, expectedSessionId) {
+  const secret = getCheckoutProofSecret();
+  if (!secret || !expectedSessionId) return false;
+  const rawCookie = req.headers?.cookie || "";
+  const cookies = rawCookie.split(";").reduce((acc, part) => {
+    const idx = part.indexOf("=");
+    if (idx > 0) {
+      try {
+        acc[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        /* ignore malformed cookie */
+      }
+    }
+    return acc;
+  }, {});
+  const token = cookies[CHECKOUT_COOKIE_NAME];
+  if (!token || typeof token !== "string") return false;
+  const dotIdx = token.lastIndexOf(".");
+  if (dotIdx <= 0) return false;
+  const sid = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (sid !== expectedSessionId) return false;
+  const expectedSig = crypto.createHmac("sha256", secret).update(sid).digest("hex");
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expBuf = Buffer.from(expectedSig, "utf8");
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+function isOrderOwner(order, viewer, hasCookieProof) {
+  if (hasCookieProof) return true;
+  if (!viewer || !order) return false;
+  if (viewer.role === "admin") return true;
+  if (order.user_id && viewer.uid && order.user_id === viewer.uid) return true;
+  if (
+    viewer.email_verified === true &&
+    viewer.email &&
+    order.email &&
+    viewer.email.toLowerCase() === order.email.toLowerCase()
+  ) {
+    return true;
   }
-
-  return {
-    id: order.id,
-    created_at: order.created_at,
-    full_name: "Customer",
-    email: maskEmail(order.email),
-    total_amount: order.total_amount,
-    items_count: order.items_count,
-    items: order.items,
-    status: order.status,
-  };
+  return false;
 }
 
 async function insertOrderIdempotent(orderPayload) {
@@ -448,6 +477,19 @@ exports.createCheckoutSession = async (req, res) => {
       console.warn("[Checkout] Failed to cache checkout session in Redis:", redisErr.message);
     }
 
+    const proofToken = signCheckoutSessionId(session.id);
+    if (proofToken) {
+      const isProd =
+        process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+      res.cookie(CHECKOUT_COOKIE_NAME, proofToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isProd,
+        path: "/api/payments",
+        maxAge: 24 * 60 * 60 * 1000,
+      });
+    }
+
     res.status(200).json({ id: session.id, url: session.url });
   } catch (error) {
     console.error("[Checkout] Stripe Session Error:", error.message);
@@ -461,10 +503,19 @@ exports.createCheckoutSession = async (req, res) => {
 exports.handleStripeWebhook = async (req, res) => {
   const sig = req.headers["stripe-signature"];
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-  const isLocalDev = process.env.NODE_ENV === "development" && !process.env.VERCEL && !process.env.AWS_EXECUTION_ENV;
+  const host = String(req.hostname || "").toLowerCase();
+  const remoteIp = String(req.socket?.remoteAddress || "");
+  const isLoopbackIp =
+    remoteIp === "127.0.0.1" || remoteIp === "::1" || remoteIp === "::ffff:127.0.0.1";
+  const isLocalHostBind = (host === "localhost" || host === "127.0.0.1") && isLoopbackIp;
+  const isLocalDev =
+    process.env.NODE_ENV === "development" &&
+    !process.env.VERCEL &&
+    !process.env.AWS_EXECUTION_ENV &&
+    isLocalHostBind;
 
   if (!webhookSecret && !isLocalDev) {
-    console.error("[Webhook Error] STRIPE_WEBHOOK_SECRET is not configured in hosted environment.");
+    console.error("[Webhook Error] STRIPE_WEBHOOK_SECRET is missing or host is non-local.");
     return res.status(503).json({ error: "Webhook verification not configured" });
   }
 
@@ -472,11 +523,11 @@ exports.handleStripeWebhook = async (req, res) => {
   try {
     if (webhookSecret) {
       if (!sig) {
-        return res.status(400).send("Webhook Error: Missing stripe-signature header");
+        return res.status(400).json({ error: "Missing webhook signature" });
       }
       event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
     } else {
-      console.warn("[Webhook] Dev-only warning: STRIPE_WEBHOOK_SECRET unset; parsing unverified body.");
+      console.warn("[Webhook] Localhost dev-only warning: STRIPE_WEBHOOK_SECRET unset; parsing unverified body.");
       if (Buffer.isBuffer(req.body)) {
         event = JSON.parse(req.body.toString("utf8"));
       } else if (typeof req.body === "string") {
@@ -487,7 +538,7 @@ exports.handleStripeWebhook = async (req, res) => {
     }
   } catch (err) {
     console.error("[Webhook Error] Signature or payload parsing failed:", err.message);
-    return res.status(400).send(`Webhook Error: ${err.message}`);
+    return res.status(400).json({ error: "Invalid webhook signature or payload" });
   }
 
   if (!event || !event.type) {
@@ -601,7 +652,8 @@ exports.handleStripeWebhook = async (req, res) => {
 };
 
 /**
- * Client query endpoint: Checks if a Stripe session is verified and returns authoritative order
+ * Client query endpoint (read-only): Checks if a Stripe session is confirmed for the verified owner.
+ * Order creation and stock decrement happen exclusively in the signed Stripe webhook handler.
  */
 exports.getSessionStatus = async (req, res) => {
   const { sessionId } = req.params;
@@ -615,155 +667,105 @@ exports.getSessionStatus = async (req, res) => {
     return res.status(400).json({ error: "Invalid Stripe session ID format" });
   }
 
+  const hasCookieProof = verifyCheckoutProofCookie(req, cleanId);
+  const viewer = req.user || null;
+
+  // Fail closed: strangers without an authenticated identity or signed session cookie get 404
+  if (!hasCookieProof && !viewer) {
+    return res.status(404).json({ error: "Order session not found" });
+  }
+
   try {
+    // 1. Check persisted order by stripe_session_id (created by Stripe webhook)
+    const { data: orderBySession, error: sessionQueryErr } = await supabaseAdmin
+      .from("orders")
+      .select("*")
+      .eq("stripe_session_id", cleanId)
+      .maybeSingle();
+
+    if (sessionQueryErr && sessionQueryErr.code !== "42703") {
+      throw sessionQueryErr;
+    }
+
+    if (orderBySession) {
+      if (!isOrderOwner(orderBySession, viewer, hasCookieProof)) {
+        return res.status(404).json({ error: "Order session not found" });
+      }
+      return res.status(200).json({
+        paid: true,
+        status: "confirmed",
+        order: orderBySession,
+      });
+    }
+
+    // 2. Order not yet in DB (webhook still in flight) — retrieve Stripe session read-only
     let session = null;
     try {
-      session = await stripe.checkout.sessions.retrieve(cleanId, {
-        expand: ["line_items.data.price.product"],
-      });
+      session = await stripe.checkout.sessions.retrieve(cleanId);
     } catch (stripeErr) {
       console.warn("[SessionStatus] Stripe retrieve error:", stripeErr.message);
       return res.status(404).json({ error: "Order session not found" });
     }
 
-    if (!session || session.payment_status !== "paid") {
-      return res.status(200).json({
-        paid: false,
-        status: session ? session.status : "unpaid",
-      });
+    if (!session) {
+      return res.status(404).json({ error: "Order session not found" });
     }
 
-    let orderId = session.client_reference_id || session.metadata?.orderId || null;
-    if (!orderId) {
-      try {
-        const cached = await redisService.get(`checkout:session:${cleanId}`);
-        if (cached?.orderId) orderId = cached.orderId;
-      } catch (e) {}
+    const sessionEmail = (
+      session.metadata?.customerEmail ||
+      session.customer_details?.email ||
+      session.customer_email ||
+      ""
+    ).toLowerCase();
+
+    const isSessionOwner =
+      hasCookieProof ||
+      viewer?.role === "admin" ||
+      Boolean(session.metadata?.userId && viewer?.uid && session.metadata.userId === viewer.uid) ||
+      Boolean(
+        viewer?.email_verified === true &&
+          viewer?.email &&
+          sessionEmail &&
+          viewer.email.toLowerCase() === sessionEmail
+      );
+
+    if (!isSessionOwner) {
+      return res.status(404).json({ error: "Order session not found" });
     }
 
+    // Check by orderId as fallback in case legacy schema lacked stripe_session_id
+    const orderId = session.client_reference_id || session.metadata?.orderId || null;
     if (orderId) {
-      const { data: order } = await supabaseAdmin
+      const { data: orderById } = await supabaseAdmin
         .from("orders")
         .select("*")
         .eq("id", orderId)
         .maybeSingle();
 
-      if (order) {
+      if (orderById) {
+        if (!isOrderOwner(orderById, viewer, hasCookieProof)) {
+          return res.status(404).json({ error: "Order session not found" });
+        }
         return res.status(200).json({
           paid: true,
           status: "confirmed",
-          order: sanitizeOrderForViewer(order, req.user),
+          order: orderById,
         });
       }
     }
 
-    let cartData = null;
-    try {
-      cartData = await redisService.get(`checkout:session:${cleanId}`);
-    } catch (e) {}
-
-    if (!cartData || !Array.isArray(cartData.items) || cartData.items.length === 0) {
-      const reconstructedItems = reconstructCartItemsFromStripe(
-        session.line_items?.data || [],
-        session.metadata?.stockItems
-      );
-
-      const authoritativeTotal = (session.amount_total || 0) / 100;
-      cartData = {
-        sessionId: cleanId,
-        userId: session.metadata?.userId || null,
-        couponId: session.metadata?.couponId || null,
-        customerName: session.metadata?.customerName || session.customer_details?.name || "Customer",
-        customerEmail:
-          session.metadata?.customerEmail ||
-          session.customer_details?.email ||
-          session.customer_email ||
-          "customer@stride.com",
-        items: reconstructedItems,
-        total: authoritativeTotal,
-      };
-    }
-
-    const itemsCount = cartData.items.reduce((sum, item) => sum + (item.quantity || 1), 0);
-    if (!orderId) {
-      orderId = session.client_reference_id || session.metadata?.orderId || cartData.orderId || crypto.randomUUID();
-    }
-
-    const { data: existingOrder } = await supabaseAdmin
-      .from("orders")
-      .select("*")
-      .eq("id", orderId)
-      .maybeSingle();
-
-    if (existingOrder) {
+    if (session.payment_status !== "paid") {
       return res.status(200).json({
-        paid: true,
-        status: "confirmed",
-        order: sanitizeOrderForViewer(existingOrder, req.user),
+        paid: false,
+        status: session.status || "unpaid",
       });
     }
 
-    const cleanEmail = (
-      cartData.customerEmail ||
-      session.customer_details?.email ||
-      session.customer_email ||
-      "customer@stride.com"
-    )
-      .toLowerCase()
-      .trim();
-    const cleanName = (cartData.customerName || session.customer_details?.name || "Customer").trim();
-    const authoritativeTotal = Number(((session.amount_total ?? 0) / 100 || cartData.total || 0).toFixed(2));
-
-    const { data: insertedOrder, error: insertError } = await insertOrderIdempotent({
-      id: orderId,
-      stripe_session_id: cleanId,
-      user_id: cartData.userId || session.metadata?.userId || null,
-      full_name: cleanName,
-      email: cleanEmail,
-      total_amount: authoritativeTotal,
-      items_count: itemsCount,
-      items: cartData.items,
-      status: "Processing",
-      is_manual_override: false,
+    return res.status(200).json({
+      paid: true,
+      status: "pending_confirmation",
+      order: null,
     });
-
-    if (insertError?.code === "23505") {
-      const { data: concurrentOrder } = await supabaseAdmin
-        .from("orders")
-        .select("*")
-        .or(`id.eq.${orderId},stripe_session_id.eq.${cleanId}`)
-        .maybeSingle();
-      if (concurrentOrder) {
-        return res.status(200).json({
-          paid: true,
-          status: "confirmed",
-          order: sanitizeOrderForViewer(concurrentOrder, req.user),
-        });
-      }
-    }
-
-    if (insertError) {
-      throw insertError;
-    }
-
-    if (insertedOrder) {
-      await Promise.all([
-        decrementOrderStock(cartData.items),
-        decrementOfferUsage(cartData.couponId || session.metadata?.couponId),
-      ]);
-
-      try {
-        await redisService.del(`checkout:session:${cleanId}`);
-      } catch (e) {}
-
-      return res.status(200).json({
-        paid: true,
-        status: "confirmed",
-        order: sanitizeOrderForViewer(insertedOrder, req.user),
-      });
-    }
-
-    return res.status(404).json({ error: "Order session not found" });
   } catch (err) {
     console.error("[SessionStatus] Error checking session status:", err.message);
     return res.status(500).json({ error: "Failed to retrieve order status" });
@@ -771,29 +773,50 @@ exports.getSessionStatus = async (req, res) => {
 };
 
 /**
- * Authenticated customer order history (replaces direct client queries on orders table)
+ * Authenticated customer order history (paginated, replaces direct client queries on orders table)
  */
 exports.getMyOrders = async (req, res) => {
   try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const from = (page - 1) * limit;
+    const to = from + limit - 1;
+
     const uid = req.user?.uid;
     const verifiedEmail = req.user?.email_verified === true
       ? (req.user?.email || "").trim().toLowerCase()
       : "";
 
     if (!uid && !verifiedEmail) {
-      return res.status(200).json({ success: true, orders: [] });
+      return res.status(200).json({
+        success: true,
+        orders: [],
+        total: 0,
+        page,
+        limit,
+        totalPages: 1,
+      });
     }
 
     if (uid && verifiedEmail) {
       const safeEmailFilter = verifiedEmail.replace(/["\\]/g, "");
       const resWithUid = await supabaseAdmin
         .from("orders")
-        .select("*")
+        .select("*", { count: "exact" })
         .or(`user_id.eq.${uid},email.ilike."${safeEmailFilter}"`)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .range(from, to);
 
       if (!resWithUid.error) {
-        return res.status(200).json({ success: true, orders: resWithUid.data || [] });
+        const total = resWithUid.count ?? (resWithUid.data ? resWithUid.data.length : 0);
+        return res.status(200).json({
+          success: true,
+          orders: resWithUid.data || [],
+          total,
+          page,
+          limit,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        });
       }
       if (resWithUid.error.code !== "42703") {
         throw resWithUid.error;
@@ -803,28 +826,53 @@ exports.getMyOrders = async (req, res) => {
     if (uid && !verifiedEmail) {
       const resUidOnly = await supabaseAdmin
         .from("orders")
-        .select("*")
+        .select("*", { count: "exact" })
         .eq("user_id", uid)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .range(from, to);
 
       if (resUidOnly.error) {
         if (resUidOnly.error.code === "42703") {
-          return res.status(200).json({ success: true, orders: [] });
+          return res.status(200).json({
+            success: true,
+            orders: [],
+            total: 0,
+            page,
+            limit,
+            totalPages: 1,
+          });
         }
         throw resUidOnly.error;
       }
-      return res.status(200).json({ success: true, orders: resUidOnly.data || [] });
+      const total = resUidOnly.count ?? (resUidOnly.data ? resUidOnly.data.length : 0);
+      return res.status(200).json({
+        success: true,
+        orders: resUidOnly.data || [],
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      });
     }
 
-    const { data, error } = await supabaseAdmin
+    const { data, count, error } = await supabaseAdmin
       .from("orders")
-      .select("*")
+      .select("*", { count: "exact" })
       .ilike("email", verifiedEmail)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .range(from, to);
 
     if (error) throw error;
 
-    return res.status(200).json({ success: true, orders: data || [] });
+    const total = count ?? (data ? data.length : 0);
+    return res.status(200).json({
+      success: true,
+      orders: data || [],
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
   } catch (err) {
     console.error("[GetMyOrders] Error fetching customer orders:", err.message);
     return res.status(500).json({ error: "Failed to retrieve customer orders" });
