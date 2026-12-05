@@ -9,8 +9,8 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
-  "description": "",
+  "license": "MIT",
+  "description": "Express 5 REST API backend for Stride footwear e-commerce (Supabase pgvector, Firebase Admin, Stripe, Cloudinary, Cloudflare AI).",
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
     "@supabase/supabase-js": "^2.112.4",
